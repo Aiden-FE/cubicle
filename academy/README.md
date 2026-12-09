@@ -26,7 +26,7 @@ GitHub MCP 示例使用 GitHub 的远程服务。`GITHUB_MCP_AUTHORIZATION` 需�
 
 - 技能包以 Neo 已安装的技能名选取上游资源。每包保存固定 Git 提交的源码链接和许可证。与该提交内容一致的本地文件可直接使用。其余文件取该提交的公开版本，保留配套模板、脚本、引用文件和许可证。包里保留原技能名 `prototype`，清单使用可用的资源 ID `prototype-workflow`。
 - `find-skills` 来自 Vercel 的 MIT 仓库。开发角色的公开技能来自 Matt Pocock 的 MIT 仓库。`skill-creator`、`docx`、`pdf`、`pptx`、`xlsx` 的包保留 Anthropic 上游自带的 Apache-2.0 许可证。
-- `web-design-engineer` 的可发布来源和许可证未能核实。另有一项私有角色技能缺少可核实的公开来源和再分发许可。这两项暂不发布。
+- `web-design-engineer` 取自 [conardli/garden-skills](https://github.com/conardli/garden-skills/tree/f2d7adeaf53dcce3d0eb19cbffe8c04f4c636c2a/skills/web-design-engineer)。`jmcomic` 取自 [hect0x7/jmcomic-ai v0.1.12](https://github.com/hect0x7/jmcomic-ai/tree/27f5717962abbc75e4a156b8a959f1eb5aa35b34/src/jmcomic_ai/skills/jmcomic)。两者随包保留 MIT 许可证。使用 JMComic CLI 时，在员工环境安装 `jmcomic-ai==0.1.12` 并确保 `jmai` 可用。
 
 运行脚本前按资源的 `requirements` 准备相应依赖。内置 Git 可用于工单工作区。文档类脚本仍使用员工工具能访问的 Python、Node.js 或办公工具。标注外部宿主的功能需要该宿主或具备等效能力的环境。
 

@@ -824,6 +824,63 @@
         { "kind": "service", "name": "互联网 / Exa MCP", "detail": "用于默认搜索和远程内容获取。" },
         { "kind": "credential", "name": "所选服务的 API 密钥（可选）", "detail": "需要凭据的搜索、提取或多媒体提供商按其配置要求填写。" }
       ]
+    },
+    {
+      "kind": "skill",
+      "id": "web-design-engineer",
+      "version": "1.3.0",
+      "sha256": "73659216ac83d779e6f09f5518b3611d67be43767507d4c5869a2b19ef754514",
+      "name": "Web Design Engineer",
+      "description": "设计和改进 Web 界面，提供视觉规范、参考样式及按需执行的浏览器验收。",
+      "url": "https://raw.githubusercontent.com/Aiden-FE/cubicle/main/academy/resources/skill/web-design-engineer/1.3.0.json",
+      "requirements": [
+        {
+          "kind": "runtime",
+          "name": "项目开发环境",
+          "detail": "需要运行前端项目时，使用项目指定的运行时和包管理器。"
+        },
+        {
+          "kind": "host",
+          "name": "浏览器或浏览器控制工具（按需）",
+          "detail": "执行浏览器验收时需要可访问该界面的浏览器与相应控制能力。"
+        }
+      ]
+    },
+    {
+      "kind": "skill",
+      "id": "jmcomic",
+      "version": "0.1.12",
+      "sha256": "3787f440be372a8b0367bded6b4136f9c0207f986d1ea250070430d8146d6ab4",
+      "name": "JMComic",
+      "description": "使用 JMComic AI 命令行搜索、浏览和下载漫画，管理收藏及后处理下载文件。",
+      "url": "https://raw.githubusercontent.com/Aiden-FE/cubicle/main/academy/resources/skill/jmcomic/0.1.12.json",
+      "requirements": [
+        {
+          "kind": "runtime",
+          "name": "Python 3.10+",
+          "detail": "上游 CLI 和技能附属脚本使用 Python。上游推荐 Python 3.12 或更新版本。"
+        },
+        {
+          "kind": "cli",
+          "name": "jmcomic-ai（jmai）0.1.12",
+          "detail": "安装上游 jmcomic-ai==0.1.12，并让员工使用的 shell 能从 PATH 找到 jmai。"
+        },
+        {
+          "kind": "service",
+          "name": "JMComic 网络服务",
+          "detail": "搜索、浏览、下载等联网操作需要访问 JMComic 服务。"
+        },
+        {
+          "kind": "credential",
+          "name": "JMComic 账号（按需）",
+          "detail": "收藏管理和每日签到需要本地账号配置。"
+        },
+        {
+          "kind": "cli",
+          "name": "jm-view-server（jms，按需）",
+          "detail": "仅在需要启动本地阅读器时安装。"
+        }
+      ]
     }
   ]
 }
