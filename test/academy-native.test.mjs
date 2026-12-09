@@ -65,6 +65,29 @@ test("Academy only installs a confirmed, hash-matching resource version and keep
   assert.equal((await offline.install({ ...skill.ref, confirmed: true })).sha256, skill.ref.sha256);
 });
 
+test("Academy uses the fixed GitHub mirror when the Raw connection closes", async (t) => {
+  const skill = fixture("skill", "mirror-check", "1.0.0", { files: { "SKILL.md": "Fixture" } });
+  const mirror = "https://cdn.jsdelivr.net/gh/Aiden-FE/cubicle@main/academy/";
+  /** @type {string[]} */
+  const attempts = [];
+  const academy = createAcademy({
+    dataDir: dataDir(t),
+    fetch: async (input, options) => {
+      const url = String(input);
+      attempts.push(url);
+      assert.equal(options?.redirect, "error");
+      if (url === ACADEMY_CATALOG_URL || url === skill.entry.url) throw new Error("net::ERR_CONNECTION_CLOSED");
+      if (url === `${mirror}catalog.json`) return Response.json({ schemaVersion: 1, resources: [skill.entry] });
+      assert.equal(url, `${mirror}resources/skill/mirror-check/1.0.0.json`);
+      return new Response(skill.body);
+    },
+  });
+  const refreshed = await academy.refresh();
+  assert.equal(refreshed.catalogError, null);
+  assert.equal((await academy.install({ ...skill.ref, confirmed: true })).sha256, skill.ref.sha256);
+  assert.deepEqual(attempts, [ACADEMY_CATALOG_URL, `${mirror}catalog.json`, skill.entry.url, `${mirror}resources/skill/mirror-check/1.0.0.json`]);
+});
+
 test("catalog requirements round trip through install and offline storage", async (t) => {
   const dir = dataDir(t);
   const skill = fixture("skill", "setup", "1.0.0", { files: { "SKILL.md": "Setup notes" } });
@@ -77,8 +100,8 @@ test("catalog requirements round trip through install and offline storage", asyn
     { kind: "host", name: "Windows or macOS", detail: "Use your normal desktop session." },
     ...Array.from({ length: 11 }, () => ({ kind: "service", name: "名".repeat(120), detail: "明".repeat(256) })),
   ];
-  const skillEntry = { ...skill.entry, requirements, description: "界".repeat(2000) };
-  /** @type {typeof legacy.entry & {requirements?: typeof requirements}} */
+  const skillEntry = { ...skill.entry, requirements, categories: ["研发", "UX 设计", "研发"], description: "界".repeat(2000) };
+  /** @type {typeof legacy.entry & {requirements?: typeof requirements, categories?: string[]}} */
   let legacyEntry = legacy.entry;
   const academy = createAcademy({
     dataDir: dir,
@@ -95,6 +118,7 @@ test("catalog requirements round trip through install and offline storage", asyn
   assert.deepEqual((await academy.refresh()).resources[0].requirements, requirements);
   const installed = await academy.install({ ...skill.ref, confirmed: true });
   assert.deepEqual(installed.requirements, requirements);
+  assert.deepEqual(installed.categories, ["研发", "UX 设计"]);
   assert.deepEqual(installed.snapshot.installed[0].requirements, requirements);
   assert.equal("requirements" in await academy.install({ ...legacy.ref, confirmed: true }), false);
 
@@ -102,6 +126,8 @@ test("catalog requirements round trip through install and offline storage", asyn
   const snapshot = await offline.snapshot();
   assert.deepEqual(snapshot.resources.find(({ id }) => id === "setup")?.requirements, requirements);
   assert.deepEqual(snapshot.installed.find(({ id }) => id === "setup")?.requirements, requirements);
+  assert.deepEqual(snapshot.installed.find(({ id }) => id === "setup")?.categories, ["研发", "UX 设计"]);
+  assert.equal(snapshot.installed.find(({ id }) => id === "legacy")?.categories, undefined);
   assert.equal(snapshot.installed.find(({ id }) => id === "legacy")?.requirements, undefined);
   assert.deepEqual((await offline.install({ ...skill.ref, confirmed: true })).requirements, requirements);
 
@@ -110,9 +136,10 @@ test("catalog requirements round trip through install and offline storage", asyn
   const assembled = await offline.assemble({ employee: { roleSnapshot: { capabilities: { academy: academyPin } } } });
   assert.equal(assembled?.skillPaths.length, 1);
 
-  legacyEntry = { ...legacy.entry, requirements };
+  legacyEntry = { ...legacy.entry, requirements, categories: ["办公"] };
   const refreshed = await academy.refresh();
   assert.deepEqual(refreshed.installed.find(({ id }) => id === "legacy")?.requirements, requirements);
+  assert.deepEqual(refreshed.installed.find(({ id }) => id === "legacy")?.categories, ["办公"]);
   const reopened = createAcademy({ dataDir: dir, fetch: async () => { assert.fail("catalog cache should be available offline"); } });
   assert.deepEqual((await reopened.install({ ...legacy.ref, confirmed: true })).requirements, requirements);
 

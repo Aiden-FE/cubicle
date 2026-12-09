@@ -8,7 +8,7 @@ import "./styles-academy.css";
  * @typedef {{ kind: ResourceKind, id: string, version: string, sha256: string }} ResourceRef
  * @typedef {{ kind: "cli" | "runtime" | "credential" | "service" | "host", name: string, detail?: string }} ResourceRequirement
  * @typedef {ResourceRef & { key: string, name: string, description: string, url: string,
- *   pi?: string, requirements?: ResourceRequirement[], compatible: boolean, incompatibility: string | null, installed?: boolean }} ResourceEntry
+ *   pi?: string, requirements?: ResourceRequirement[], categories?: string[], compatible: boolean, incompatibility: string | null, installed?: boolean }} ResourceEntry
  * @typedef {{ key: string, name: string, tagline: string, persona: string,
  *   tools: string[], resources: ResourceRef[], role?: ResourceRef }} AcademyRole
  * @typedef {{ key: string, name: string, tagline: string, manifest?: { persona?: string, tools?: string[] } }} RosterRole
@@ -34,6 +34,10 @@ const VIEWS = /** @type {const} */ ([
   { id: "roles", label: "角色" },
 ]);
 
+function requestCatalog() {
+  return /** @type {Promise<Snapshot>} */ (window.cubicle.invoke("academy.refresh", undefined, { timeoutMs: 45_000 }));
+}
+
 /** @param {{ onClose: () => void }} props */
 export function AcademyPanel({ onClose }) {
   const dialogRef = useDialog(onClose);
@@ -46,6 +50,7 @@ export function AcademyPanel({ onClose }) {
   const [view, setView] = useState(/** @type {AcademyView} */ ("catalog"));
   const [search, setSearch] = useState("");
   const [kindFilter, setKindFilter] = useState("");
+  const [categoryFilter, setCategoryFilter] = useState("");
   const [selection, setSelection] = useState("");
   const [modal, setModal] = useState(/** @type {ModalState | null} */ (null));
   const [notice, setNotice] = useState("");
@@ -54,12 +59,21 @@ export function AcademyPanel({ onClose }) {
     let active = true;
     setLoading(true);
     Promise.all([window.cubicle.invoke("academy.snapshot"), window.cubicle.invoke("role.list")]).then(
-      ([data, result]) => {
+      async ([data, result]) => {
         if (!active) return;
         setSnapshot(/** @type {Snapshot} */ (data));
         setRoster(/** @type {{ roles: RosterRole[] }} */ (result).roles);
         setLoadError("");
+        setRefreshing(true);
         setLoading(false);
+        try {
+          const latest = await requestCatalog();
+          if (active) setSnapshot(latest);
+        } catch (error) {
+          if (active) setLoadError(errorText(error));
+        } finally {
+          if (active) setRefreshing(false);
+        }
       },
       (error) => {
         if (!active) return;
@@ -75,7 +89,7 @@ export function AcademyPanel({ onClose }) {
     setNotice("");
     setLoadError("");
     try {
-      const data = /** @type {Snapshot} */ (await window.cubicle.invoke("academy.refresh", undefined, { timeoutMs: 45_000 }));
+      const data = await requestCatalog();
       setSnapshot(data);
       if (!data.catalogError) setNotice("资源目录已刷新。");
     } catch (error) {
@@ -92,11 +106,17 @@ export function AcademyPanel({ onClose }) {
   for (const role of snapshot?.roles ?? []) rolesByKey.set(role.key, role);
   const roles = [...rolesByKey.values()];
   const entries = (view === "installed" ? snapshot?.installed : snapshot?.resources) ?? [];
+  const categoryOptions = [...new Set(entries.flatMap(({ categories }) => categories ?? []))].sort((a, b) => a.localeCompare(b, "zh-CN"));
   const query = search.trim().toLowerCase();
-  const rows = entries.filter((entry) => (
-    (!kindFilter || entry.kind === kindFilter) &&
-    (!query || [entry.name, entry.id, entry.version, entry.description].some((text) => text.toLowerCase().includes(query)))
-  ));
+  const rows = entries.filter((entry) => {
+    const categories = entry.categories ?? [];
+    const categoryMatches = categoryFilter === "none"
+      ? categories.length === 0
+      : !categoryFilter || categories.includes(categoryFilter.slice("category:".length));
+    return categoryMatches && (!kindFilter || entry.kind === kindFilter) && (
+      !query || [entry.name, entry.id, entry.version, entry.description, ...categories].some((text) => text.toLowerCase().includes(query))
+    );
+  });
   const selected = rows.find((entry) => resourceVersionId(entry) === selection) ?? rows[0];
   const locallyInstalled = Boolean(selected && (view === "installed" || selected.installed));
 
@@ -105,6 +125,7 @@ export function AcademyPanel({ onClose }) {
     setView(next);
     setSearch("");
     setKindFilter("");
+    setCategoryFilter("");
   }
 
   /** @param {ModalState} next */
@@ -158,7 +179,7 @@ export function AcademyPanel({ onClose }) {
         <button type="button" className="academy-button" disabled={loading || refreshing}
           onClick={() => snapshot ? void refresh() : setRetry((value) => value + 1)}>重试</button>
       </div>}
-      {snapshot?.catalogError && view === "catalog" && (
+      {snapshot?.catalogError && view === "catalog" && !refreshing && (
         <div className="academy-banner" role="status" data-testid="academy-catalog-error">
           无法更新官方目录。已安装的版本仍可使用。{`\n${snapshot.catalogError}`}
         </div>
@@ -187,10 +208,14 @@ export function AcademyPanel({ onClose }) {
       )}
 
       {snapshot && view !== "roles" && !entries.length && (
-        <div className="academy-placeholder" data-testid="academy-empty">
-          <h2>{view === "catalog" ? "目录暂无资源" : "尚未安装资源"}</h2>
-          <p>{view === "catalog" ? "刷新目录以查看 Cubicle 发布的资源。" : "在资源目录中选择版本并安装。"}</p>
-        </div>
+        view === "catalog" && refreshing ? (
+          <p className="academy-placeholder" role="status">正在加载资源目录…</p>
+        ) : (
+          <div className="academy-placeholder" data-testid="academy-empty">
+            <h2>{view === "catalog" ? "目录暂无资源" : "尚未安装资源"}</h2>
+            <p>{view === "catalog" ? "点击刷新目录重试。" : "在资源目录中选择版本并安装。"}</p>
+          </div>
+        )
       )}
       {snapshot && view !== "roles" && entries.length > 0 && (
         <div className="academy-workspace">
@@ -206,6 +231,12 @@ export function AcademyPanel({ onClose }) {
                 </select>
                 <span role="status">{rows.length} 个版本</span>
               </div>
+              <select className="academy-input" aria-label="按用途分类筛选" data-testid="academy-category-filter" value={categoryFilter}
+                onChange={(event) => setCategoryFilter(event.target.value)}>
+                <option value="">所有用途</option>
+                {categoryOptions.map((category) => <option key={category} value={`category:${category}`}>{category}</option>)}
+                <option value="none">未分类</option>
+              </select>
             </div>
             <ul className="academy-list">
               {rows.map((entry) => {
@@ -232,6 +263,7 @@ export function AcademyPanel({ onClose }) {
               </div>
               <dl className="academy-metadata">
                 <div><dt>类型</dt><dd>{KIND_LABELS[selected.kind]}</dd></div>
+                <div><dt>用途</dt><dd>{selected.categories?.join("、") || "未分类"}</dd></div>
                 <div><dt>版本</dt><dd><code>{selected.version}</code>{locallyInstalled && " · 已安装"}</dd></div>
                 <div><dt>SHA-256</dt><dd><code title={selected.sha256}>{selected.sha256.slice(0, 12)}</code></dd></div>
                 {selected.pi && <div><dt>兼容 pi</dt><dd><code>{selected.pi}</code></dd></div>}
