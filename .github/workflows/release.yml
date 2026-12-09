@@ -19,6 +19,10 @@ on:
       tag:
         description: 'Release tag（例如 v0.1.1）。留空仅构建和验收。'
         required: false
+      live_catalog:
+        description: '从 GitHub Raw 下载学院资源'
+        type: boolean
+        default: false
 
 jobs:
   verify:
@@ -49,7 +53,7 @@ jobs:
       - run: npm run build:renderer
       - run: npx electron-builder --win --x64 --dir
       - run: node scripts/vendor-git.mjs --verify dist/package/win-unpacked/resources
-      - run: npm run e2e:embedded -- --packaged ${{ github.ref_type == 'tag' && '--live-catalog' || '' }}
+      - run: npm run e2e:embedded -- --packaged ${{ (github.ref_type == 'tag' || inputs.live_catalog) && '--live-catalog' || '' }}
       - name: zip win-unpacked
         shell: pwsh
         run: |
@@ -75,7 +79,7 @@ jobs:
       - run: npm run build:renderer
       - run: npx electron-builder --mac --x64 --dir
       - run: node scripts/vendor-git.mjs --verify dist/package/mac/Cubicle.app/Contents/Resources
-      - run: npm run e2e:embedded -- --packaged ${{ github.ref_type == 'tag' && '--live-catalog' || '' }}
+      - run: npm run e2e:embedded -- --packaged ${{ (github.ref_type == 'tag' || inputs.live_catalog) && '--live-catalog' || '' }}
       - name: zip mac/Cubicle.app
         run: |
           cd dist/package/mac

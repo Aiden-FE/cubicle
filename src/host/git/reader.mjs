@@ -50,7 +50,9 @@ export function createGitReader({ runCommand } = {}) {
   const audit = [];
 
   /** @type {(args: string[], cwd: string) => Promise<GitResult>} */
-  const run = async (args, cwd) => (runCommand ? await runCommand(args, cwd) : await runGit(args, cwd));
+  const run = async (args, cwd) => (runCommand ? await runCommand(args, cwd) : await runGit(args, cwd, {
+    timeout: args[0] === "diff" ? 30_000 : 8_000,
+  }));
 
   /**
    * The one door: allow-list first (synchronously, so a write command throws
@@ -92,7 +94,7 @@ export function createGitReader({ runCommand } = {}) {
       return { code: "git_output_overflow", message: "git 输出超过 8 MiB：先清理工作区或缩小 diff 范围，再重试。" };
     }
     if (result.errorCode === "ETIMEDOUT") {
-      return { code: "git_timeout", message: "git 在 8 秒内没有返回：工作区可能过大或磁盘被占用。" };
+      return { code: "git_timeout", message: "Git 读取超时，工作区可能过大或磁盘被占用。" };
     }
     if (/not a git repository|cannot change to|No such file or directory/i.test(result.stderr)) {
       return { code: "not_a_git_workspace", message: "工作区不是 git 仓库：无法记录起点 HEAD，工单不可用。" };
@@ -269,12 +271,12 @@ export function createGitReader({ runCommand } = {}) {
       exec(["diff", "--stat", baseSha], workspaceDir),
       exec(["status", "--porcelain"], workspaceDir),
     ]);
-    if (nameStatus.status !== 0) {
-      return {
-        ok: false,
-        code: "unknown_base_head",
-        message: `起点 ${baseSha.slice(0, 7)} 在这个工作区里已经找不到了。`,
-      };
+    const failed = [nameStatus, stat, porcelain].find((result) => result.status !== 0);
+    if (failed) {
+      const failure = classifyFailure(failed);
+      return failure.code === "no_head_commit"
+        ? { ok: false, code: "unknown_base_head", message: `Git 无法读取相对于起点 ${baseSha.slice(0, 7)} 的差异。` }
+        : { ok: false, ...failure };
     }
     return {
       ok: true,

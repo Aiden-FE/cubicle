@@ -86,7 +86,8 @@ export async function runE2E(ctx) {
     add("pi wrote the deliverable inside the worktree", (await readFile(path.join(workspaceDir, "deliverable.md"), "utf8")) === "Embedded Cubicle\n");
     add("pi shell committed with the saved Git identity", (await git(["log", "-1", "--format=%an|%ae|%cn|%ce", branch])) === `${identity.name}|${identity.email}|${identity.name}|${identity.email}`);
     add("The original checkout stayed on its initial commit", (await git(["rev-parse", "HEAD"])) === base && (await git(["status", "--porcelain"])) === "");
-    add("The work-order output records the file diff", detail.artifacts.some((/** @type {{kind:string,content:string}} */ row) => row.kind === "changed_files" && row.content.includes("deliverable.md")));
+    const changedFiles = detail.artifacts.find((/** @type {{kind:string,content:string}} */ row) => row.kind === "changed_files");
+    add("The work-order output records the file diff", changedFiles?.content.includes("deliverable.md"), changedFiles?.content ?? "Missing changed files artifact");
     await invoke("task.accept", { taskId: task.id });
     const accepted = await invoke("task.detail", { taskId: task.id });
     const removed = await stat(workspaceDir).then(() => false, (error) => error.code === "ENOENT");
