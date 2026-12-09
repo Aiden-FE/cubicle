@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { appError } from "../../shared/apperror.mjs";
 
 const OFFICIAL_ROOT = "https://raw.githubusercontent.com/Aiden-FE/cubicle/main/academy/";
+const MIRROR_ROOT = "https://cdn.jsdelivr.net/gh/Aiden-FE/cubicle@main/academy/";
 export const ACADEMY_CATALOG_URL = `${OFFICIAL_ROOT}catalog.json`;
 export const CATALOG_LIMIT = 1024 * 1024;
 export const ARTIFACT_LIMIT = 16 * 1024 * 1024;
@@ -17,7 +18,7 @@ const reserved = new Set(["constructor", "prototype", "__proto__"]);
  * @typedef {{kind: Kind, id: string, version: string, sha256: string}} ResourceRef
  * @typedef {"cli" | "runtime" | "credential" | "service" | "host"} RequirementKind
  * @typedef {{kind: RequirementKind, name: string, detail?: string}} Requirement
- * @typedef {ResourceRef & {name: string, description: string, url: string, pi?: string, requirements?: Requirement[]}} CatalogEntry
+ * @typedef {ResourceRef & {name: string, description: string, url: string, pi?: string, requirements?: Requirement[], categories?: string[]}} CatalogEntry
  * @typedef {import('./neo-mcp.mjs').McpServer} McpServer
  * @typedef {{kind: 'skill', files: Record<string, string>}} SkillArtifact
  * @typedef {{kind: 'mcp', server: McpServer}} McpArtifact
@@ -145,10 +146,27 @@ export function readCatalogEntry(value) {
     throw appError("academy_catalog_invalid", `学院资源条目无效：${resourceKey(ref)}`);
   }
   const requirements = readRequirements(raw.requirements, ref);
+  /** @type {string[] | undefined} */
+  let categories;
+  if (raw.categories !== undefined) {
+    if (!Array.isArray(raw.categories) || raw.categories.length > 16) {
+      throw appError("academy_catalog_invalid", `学院资源用途分类无效：${resourceKey(ref)}`);
+    }
+    const labels = new Set();
+    for (const value of raw.categories) {
+      const label = text(value, 40)?.trim();
+      if (!label || /[\r\n\t]/u.test(label)) {
+        throw appError("academy_catalog_invalid", `学院资源用途分类无效：${resourceKey(ref)}`);
+      }
+      labels.add(label);
+    }
+    categories = [...labels];
+  }
   return {
     ...ref, name, description, url: expected,
     ...(ref.kind === "plugin" ? { pi: readRange(raw.pi) } : {}),
     ...(requirements === undefined ? {} : { requirements }),
+    ...(categories === undefined ? {} : { categories }),
   };
 }
 
@@ -165,8 +183,21 @@ export function readCatalog(value) {
 
 /** @param {typeof globalThis.fetch} fetcher @param {string} url @param {number} limit */
 export async function download(fetcher, url, limit) {
-  const res = await fetcher(url, { redirect: "error", signal: AbortSignal.timeout(20_000) });
-  if (!res.ok || res.redirected || (res.url && res.url !== url) || !res.body) {
+  const request = (/** @type {string} */ target) => fetcher(target, { redirect: "error", signal: AbortSignal.timeout(20_000) });
+  let source = url;
+  let res;
+  try {
+    res = await request(source);
+  } catch (error) {
+    const failedToConnect = error instanceof Error && (
+      /^(net::ERR_(?:CONNECTION_[A-Z_]+|TIMED_OUT|NAME_NOT_RESOLVED|TUNNEL_CONNECTION_FAILED|PROXY_CONNECTION_FAILED)|fetch failed)$/.test(error.message)
+      || error.name === "TimeoutError"
+    );
+    if (!failedToConnect || !url.startsWith(OFFICIAL_ROOT)) throw error;
+    source = `${MIRROR_ROOT}${url.slice(OFFICIAL_ROOT.length)}`;
+    res = await request(source);
+  }
+  if (!res.ok || res.redirected || (res.url && res.url !== source) || !res.body) {
     throw appError("academy_download_failed", `学院下载失败（HTTP ${res.status}）`);
   }
   if (Number(res.headers.get("content-length")) > limit) {

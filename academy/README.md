@@ -5,6 +5,7 @@
 ## 目录格式
 
 - [catalog.json](catalog.json) 的 `schemaVersion` 为 `1`。每个资源有 `kind`、`id`、`version`、`name`、`description`、`url`、`sha256`，插件另有 `pi`。下载地址采用 `https://raw.githubusercontent.com/Aiden-FE/cubicle/main/academy/resources/<kind>/<id>/<version>.json`。
+- `categories` 是可选的中文用途分类数组，供目录筛选。按资源的主要使用场景填写，可同时归入多个分类，例如 `['研发', 'UX 设计']`。首批分类包括研发、UX 设计、自媒体、办公和产品。用途广泛或与这些分类无关的资源可省略该字段。修改分类无须重新打包资源。
 - `requirements` 是可选的运行依赖说明，每项包含 `kind`、`name` 和可选的 `detail`。`kind` 支持 `cli`、`runtime`、`credential`、`service`、`host`。例如，MCP 的 `credential` 项写环境变量的名字，具体值由用户设置。安装只保存资源文件，运行依赖由用户准备。
 - ID 用小写 ASCII 字母、数字和 `-` 或 `_`。版本用完整稳定版本 `MAJOR.MINOR.PATCH`。按下载包的原始 UTF-8 字节计算小写 SHA-256。发布新版时新增版本路径和独立清单条目，原版本文件保持原来的字节。
 - 资源包为 UTF-8 JSON，包含 `schemaVersion: 1`、`kind`、`id` 和 `version`。以下字段因类型而异。
