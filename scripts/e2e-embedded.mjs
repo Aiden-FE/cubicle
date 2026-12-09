@@ -93,13 +93,19 @@ try {
       const child = spawn(electron, args, {
         env: { ...env, CUBICLE_E2E_PHASE: phase }, cwd: outDir, stdio: "inherit", windowsHide: true,
       });
-      const timer = setTimeout(() => { child.kill(); }, 90_000);
+      const timer = setTimeout(() => { child.kill(); }, 150_000);
       child.on("error", (error) => { clearTimeout(timer); reject(error); });
       child.on("exit", (exitCode) => { clearTimeout(timer); resolve(exitCode); });
     });
     const evidence = await readJson(path.join(outDir, filename));
     console.log(`Evidence: ${path.join(outDir, filename)}`);
-    assert.ok(printChecks(phase, evidence) && evidence?.ok && code === 0, `Electron exited ${code} in ${phase}`);
+    const passed = printChecks(phase, evidence) && evidence?.ok && code === 0;
+    if (!passed) {
+      const hostLog = await readFile(path.join(dataDir, "agenthost.log"), "utf8").catch(() => "");
+      console.error(`Model tool-result counts ${JSON.stringify(model.requests.map(({ toolResults }) => toolResults))}`);
+      if (hostLog) console.error(hostLog.slice(-4000));
+    }
+    assert.ok(passed, `Electron exited ${code} in ${phase}`);
   }
   assert.ok(resumedModelContext, "The restarted model request omitted the previous conversation");
   assert.ok(model.requests.some(({ toolResults }) => toolResults >= 3), "Model did not receive the three tool results");

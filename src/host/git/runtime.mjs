@@ -48,21 +48,26 @@ function withoutGitOverrides(env) {
   return Object.fromEntries(Object.entries(env).filter(([key]) => !/^GIT_/i.test(key)));
 }
 
+/** @param {NodeJS.ProcessEnv} env @param {string} gitExecutable */
+function gitEnvironment(env, gitExecutable) {
+  const scoped = withoutGitOverrides(env);
+  if (path.isAbsolute(gitExecutable)) {
+    const key = Object.keys(scoped).find((entry) => process.platform === "win32" ? entry.toUpperCase() === "PATH" : entry === "PATH") ?? "PATH";
+    scoped[key] = [path.dirname(gitExecutable), scoped[key]].filter(Boolean).join(path.delimiter);
+  }
+  return scoped;
+}
+
 /** Build the environment for a single employee execution. Never mutate process.env.
  * @param {GitIdentity} identity
  * @param {{ env?: NodeJS.ProcessEnv, gitExecutable?: string }} [options]
  * @returns {NodeJS.ProcessEnv}
  */
 export function gitToolEnvironment(identity, { env = process.env, gitExecutable = resolveGitExecutable() } = {}) {
-  const scoped = withoutGitOverrides(env);
   const selected = validIdentity(identity);
   if (!selected) throw appError("git_identity_invalid", "Git 提交需要有效的姓名和邮箱。" );
-  if (path.isAbsolute(gitExecutable)) {
-    const key = Object.keys(scoped).find((entry) => process.platform === "win32" ? entry.toUpperCase() === "PATH" : entry === "PATH") ?? "PATH";
-    scoped[key] = [path.dirname(gitExecutable), scoped[key]].filter(Boolean).join(path.delimiter);
-  }
   return {
-    ...scoped,
+    ...gitEnvironment(env, gitExecutable),
     GIT_AUTHOR_NAME: selected.name,
     GIT_AUTHOR_EMAIL: selected.email,
     GIT_COMMITTER_NAME: selected.name,
@@ -81,7 +86,7 @@ export function gitToolEnvironment(identity, { env = process.env, gitExecutable 
 export async function runGit(args, cwd, { gitExecutable, identity, env = process.env, timeout = 8000 } = {}) {
   try {
     const executable = gitExecutable ?? resolveGitExecutable();
-    const scoped = identity ? gitToolEnvironment(identity, { gitExecutable: executable, env }) : withoutGitOverrides(env);
+    const scoped = identity ? gitToolEnvironment(identity, { gitExecutable: executable, env }) : gitEnvironment(env, executable);
     const nullDevice = process.platform === "win32" ? "NUL" : "/dev/null";
     const command = execFileAsync(executable, ["-C", cwd,
       "-c", "core.quotepath=false", "-c", "core.fsmonitor=false", "-c", `core.hooksPath=${nullDevice}`,

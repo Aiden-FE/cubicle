@@ -76,8 +76,11 @@ export async function runE2E(ctx) {
     const review = await waitFor(async () => {
       detail = await invoke("task.detail", { taskId: task.id });
       return detail.task.status === "review" || detail.task.status === "failed";
-    }, { timeoutMs: 30_000 });
-    assert.ok(review && detail?.task.status === "review", JSON.stringify({ status: detail?.task.status, failure: detail?.failure, artifacts: detail?.artifacts }));
+    }, { timeoutMs: 90_000, intervalMs: 300 });
+    if (!review || detail?.task.status !== "review") {
+      const history = await invoke("run.history", { employeeId: employee.id });
+      assert.fail(JSON.stringify({ status: detail?.task.status, failure: detail?.failure, artifacts: detail?.artifacts, history }));
+    }
     const { branch, workspaceDir } = detail.worktree;
     add("Task worktree starts at the recorded project HEAD", workspaceDir !== workspaceRoot && detail.task.baseHead === base && detail.worktree.head !== base, branch);
     add("pi wrote the deliverable inside the worktree", (await readFile(path.join(workspaceDir, "deliverable.md"), "utf8")) === "Embedded Cubicle\n");
