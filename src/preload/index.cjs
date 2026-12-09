@@ -10,6 +10,7 @@
 const { contextBridge, ipcRenderer } = require("electron");
 
 const INVOKE_TIMEOUT_MS = 8000;
+const WORKTREE_RELEASE_TIMEOUT_MS = 60_000;
 
 /** @type {Map<string, { resolve: (v: unknown) => void, reject: (e: { code: string, message: string }) => void, timer: NodeJS.Timeout }>} */
 const pending = new Map();
@@ -50,7 +51,12 @@ contextBridge.exposeInMainWorld("cubicle", {
    * @returns {Promise<unknown>}
    */
   invoke(method, payload, options) {
-    const timeoutMs = typeof options?.timeoutMs === "number" && options.timeoutMs > 0 ? options.timeoutMs : INVOKE_TIMEOUT_MS;
+    // Worktree release checks the checkout, branch and common Git directory
+    // before removing it. Individual Git commands each have their own limit.
+    const defaultTimeout = method === "task.accept" || method === "task.releaseWorktree"
+      ? WORKTREE_RELEASE_TIMEOUT_MS
+      : INVOKE_TIMEOUT_MS;
+    const timeoutMs = typeof options?.timeoutMs === "number" && options.timeoutMs > 0 ? options.timeoutMs : defaultTimeout;
     return new Promise((resolve, reject) => {
       seq += 1;
       const id = `r${seq}-${Date.now().toString(36)}`;

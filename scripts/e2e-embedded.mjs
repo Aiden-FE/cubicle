@@ -93,7 +93,7 @@ try {
       const child = spawn(electron, args, {
         env: { ...env, CUBICLE_E2E_PHASE: phase }, cwd: outDir, stdio: "inherit", windowsHide: true,
       });
-      const timer = setTimeout(() => { child.kill(); }, 150_000);
+      const timer = setTimeout(() => { child.kill(); }, 240_000);
       child.on("error", (error) => { clearTimeout(timer); reject(error); });
       child.on("exit", (exitCode) => { clearTimeout(timer); resolve(exitCode); });
     });
