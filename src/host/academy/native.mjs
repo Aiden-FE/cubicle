@@ -38,8 +38,20 @@ export function createAcademy({ dataDir, store, piVersion = "1.8.0", fetch: fetc
     }
   }
 
+  /** @param {CatalogEntry} entry @param {CatalogEntry | undefined} listed */
+  function withCatalogRequirements(entry, listed) {
+    if (entry.requirements === undefined && listed?.sha256 === entry.sha256 && listed.requirements !== undefined) {
+      return { ...entry, requirements: listed.requirements };
+    }
+    return entry;
+  }
+
   function view() {
-    const installed = local.list().map((entry) => ({ ...entry, key: resourceKey(entry), ...compatibility(entry) }));
+    const catalogByKey = new Map(catalog.map((entry) => [resourceKey(entry), entry]));
+    const installed = local.list().map((entry) => {
+      const key = resourceKey(entry);
+      return { ...withCatalogRequirements(entry, catalogByKey.get(key)), key, ...compatibility(entry) };
+    });
     const installedVersions = new Map(installed.map((entry) => [entry.key, entry.sha256]));
     return {
       source: ACADEMY_CATALOG_URL,
@@ -89,7 +101,7 @@ export function createAcademy({ dataDir, store, piVersion = "1.8.0", fetch: fetc
     /** @type {CatalogEntry} */
     let entry;
     if (local.entryAt(ref)) {
-      entry = local.read(ref, true).entry;
+      entry = withCatalogRequirements(local.read(ref, true).entry, catalog.find((item) => resourceKey(item) === key));
       if (entry.pi) requirePiVersion(entry.pi, piVersion);
     } else {
       const catalogEntry = catalog.find((item) => resourceKey(item) === key && item.sha256 === ref.sha256);

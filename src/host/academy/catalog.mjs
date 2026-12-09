@@ -15,7 +15,9 @@ const reserved = new Set(["constructor", "prototype", "__proto__"]);
 /**
  * @typedef {"skill" | "mcp" | "plugin" | "role"} Kind
  * @typedef {{kind: Kind, id: string, version: string, sha256: string}} ResourceRef
- * @typedef {ResourceRef & {name: string, description: string, url: string, pi?: string}} CatalogEntry
+ * @typedef {"cli" | "runtime" | "credential" | "service" | "host"} RequirementKind
+ * @typedef {{kind: RequirementKind, name: string, detail?: string}} Requirement
+ * @typedef {ResourceRef & {name: string, description: string, url: string, pi?: string, requirements?: Requirement[]}} CatalogEntry
  * @typedef {import('./neo-mcp.mjs').McpServer} McpServer
  * @typedef {{kind: 'skill', files: Record<string, string>}} SkillArtifact
  * @typedef {{kind: 'mcp', server: McpServer}} McpArtifact
@@ -111,6 +113,27 @@ export function requirePiVersion(range, version) {
   if (!compatible) throw appError("academy_plugin_incompatible", `插件需要 pi ${range}，当前版本为 ${version}`);
 }
 
+/** @param {unknown} value @param {ResourceRef} ref @returns {Requirement[] | undefined} */
+function readRequirements(value, ref) {
+  if (value === undefined) return undefined;
+  const invalid = () => appError("academy_catalog_invalid", `学院资源依赖说明无效：${resourceKey(ref)}`);
+  if (!Array.isArray(value) || value.length > 16) throw invalid();
+  /** @type {Requirement[]} */
+  const requirements = [];
+  for (const item of value) {
+    const row = record(item);
+    const kind = row?.kind;
+    if (kind !== "cli" && kind !== "runtime" && kind !== "credential" && kind !== "service" && kind !== "host") {
+      throw invalid();
+    }
+    const name = text(row?.name, 120);
+    const detail = row?.detail === undefined ? undefined : text(row.detail, 256);
+    if (!name?.trim() || detail === null) throw invalid();
+    requirements.push({ kind, name, ...(detail === undefined ? {} : { detail }) });
+  }
+  return requirements;
+}
+
 /** @param {unknown} value @returns {CatalogEntry} */
 export function readCatalogEntry(value) {
   const ref = readRef(value);
@@ -121,7 +144,12 @@ export function readCatalogEntry(value) {
   if (!name?.trim() || description === null || raw.url !== expected) {
     throw appError("academy_catalog_invalid", `学院资源条目无效：${resourceKey(ref)}`);
   }
-  return { ...ref, name, description, url: expected, ...(ref.kind === "plugin" ? { pi: readRange(raw.pi) } : {}) };
+  const requirements = readRequirements(raw.requirements, ref);
+  return {
+    ...ref, name, description, url: expected,
+    ...(ref.kind === "plugin" ? { pi: readRange(raw.pi) } : {}),
+    ...(requirements === undefined ? {} : { requirements }),
+  };
 }
 
 /** @param {unknown} value */

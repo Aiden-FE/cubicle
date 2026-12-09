@@ -131,6 +131,22 @@
 .academy-metadata dd { margin: 0; font-size: 14px; overflow-wrap: anywhere; }
 .academy-source-meta { grid-column: 1 / -1; }
 
+.academy-requirements { margin: 0 0 20px; }
+.academy-requirements h3 { margin: 0 0 8px; font-size: 14px; }
+.academy-requirements ul { margin: 0; padding: 0; list-style: none; }
+.academy-requirements li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: start;
+  gap: 4px 12px;
+  padding: 9px 0;
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+}
+.academy-requirement-kind { flex: 0 0 5em; color: var(--ink-soft); font-size: 12px; }
+.academy-requirements li > div { flex: 1 1 10em; min-width: 0; overflow-wrap: anywhere; }
+.academy-requirements p { margin: 3px 0 0; color: var(--ink-soft); text-wrap: pretty; }
+
 .academy-description { color: var(--ink-soft); font-size: 14px; margin: 0; overflow-wrap: anywhere; text-wrap: pretty; }
 .academy-detail-warning { margin: 0 0 16px; }
 

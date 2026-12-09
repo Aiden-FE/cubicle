@@ -6,8 +6,9 @@ import "./styles-academy.css";
 /**
  * @typedef {"skill" | "mcp" | "plugin" | "role"} ResourceKind
  * @typedef {{ kind: ResourceKind, id: string, version: string, sha256: string }} ResourceRef
+ * @typedef {{ kind: "cli" | "runtime" | "credential" | "service" | "host", name: string, detail?: string }} ResourceRequirement
  * @typedef {ResourceRef & { key: string, name: string, description: string, url: string,
- *   pi?: string, compatible: boolean, incompatibility: string | null, installed?: boolean }} ResourceEntry
+ *   pi?: string, requirements?: ResourceRequirement[], compatible: boolean, incompatibility: string | null, installed?: boolean }} ResourceEntry
  * @typedef {{ key: string, name: string, tagline: string, persona: string,
  *   tools: string[], resources: ResourceRef[], role?: ResourceRef }} AcademyRole
  * @typedef {{ key: string, name: string, tagline: string, manifest?: { persona?: string, tools?: string[] } }} RosterRole
@@ -18,6 +19,14 @@ import "./styles-academy.css";
  * @typedef {"catalog" | "installed" | "roles"} AcademyView
  * @typedef {{ kind: "install" | "activate", entry: ResourceEntry } | { kind: "edit", role: AcademyRole | null }} ModalState
  */
+
+const REQUIREMENT_LABELS = {
+  cli: "命令行工具",
+  runtime: "运行环境",
+  credential: "凭据",
+  service: "外部服务",
+  host: "宿主能力",
+};
 
 const VIEWS = /** @type {const} */ ([
   { id: "catalog", label: "资源目录" },
@@ -228,6 +237,22 @@ export function AcademyPanel({ onClose }) {
                 {selected.pi && <div><dt>兼容 pi</dt><dd><code>{selected.pi}</code></dd></div>}
                 <div className="academy-source-meta"><dt>来源</dt><dd>{selected.url}</dd></div>
               </dl>
+              {selected.requirements && selected.requirements.length > 0 && (
+                <section className="academy-requirements" aria-labelledby="academy-requirements-title" data-testid="academy-requirements">
+                  <h3 id="academy-requirements-title">运行依赖</h3>
+                  <ul>
+                    {selected.requirements.map(({ kind, name, detail }) => (
+                      <li key={`${kind}:${name}`}>
+                        <span className="academy-requirement-kind">{REQUIREMENT_LABELS[kind]}</span>
+                        <div>
+                          <strong>{name}</strong>
+                          {detail && <p>{detail}</p>}
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              )}
               {!selected.compatible && <p className="academy-banner academy-detail-warning" role="status">
                 {selected.incompatibility ?? "此版本与内置 pi 不兼容。"}
               </p>}

@@ -27,6 +27,7 @@
  * session file) is re-opened after a host restart, so a conversation can
  * continue (票 04: 可续).
  */
+import { AsyncLocalStorage } from "node:async_hooks";
 import { chmodSync, existsSync, mkdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
@@ -41,6 +42,15 @@ import { normalizePiEvent } from "./normalize.mjs";
 
 /** The provider key the app's own models.json must declare (BYOK, decision 04). */
 const PROVIDER_KEY = "cubicle";
+
+// Academy extensions installed outside the application can read the employee
+// data root during factory initialization. Concurrent session opens stay scoped.
+const pluginContextKey = Symbol.for("cubicle.academy.plugin-context");
+/** @type {AsyncLocalStorage<{employeeAgentDir: string, employeeSessionsDir: string}>} */
+const pluginContext = new AsyncLocalStorage();
+Object.defineProperty(globalThis, pluginContextKey, {
+  value: Object.freeze({ getStore: () => pluginContext.getStore() }),
+});
 
 /**
  * @typedef {import("../events.mjs").NormalizedEvent} NormalizedEvent
@@ -216,7 +226,8 @@ export function createPiAdapter({ dataDir, moduleImporter }) {
       additionalExtensionPaths: extensionPaths,
       extensionFactories,
     });
-    await resourceLoader.reload();
+    const scope = Object.freeze({ employeeAgentDir: session.agentDir, employeeSessionsDir: session.sessionsDir });
+    await pluginContext.run(scope, () => resourceLoader.reload());
     const loadErrors = resourceLoader.getExtensions?.().errors ?? [];
     if (loadErrors.length > 0) {
       const detail = loadErrors.map((/** @type {{path:string,error:string}} */ entry) => `${entry.path}: ${entry.error}`).join("\n");

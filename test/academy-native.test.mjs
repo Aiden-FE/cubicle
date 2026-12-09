@@ -65,6 +65,91 @@ test("Academy only installs a confirmed, hash-matching resource version and keep
   assert.equal((await offline.install({ ...skill.ref, confirmed: true })).sha256, skill.ref.sha256);
 });
 
+test("catalog requirements round trip through install and offline storage", async (t) => {
+  const dir = dataDir(t);
+  const skill = fixture("skill", "setup", "1.0.0", { files: { "SKILL.md": "Setup notes" } });
+  const legacy = fixture("skill", "legacy", "1.0.0", { files: { "SKILL.md": "Existing resource" } });
+  const requirements = [
+    { kind: "cli", name: "example-cli", detail: "Install it on the host." },
+    { kind: "runtime", name: "Example runtime" },
+    { kind: "credential", name: "EXAMPLE_TOKEN" },
+    { kind: "service", name: "Example service" },
+    { kind: "host", name: "Windows or macOS", detail: "Use your normal desktop session." },
+    ...Array.from({ length: 11 }, () => ({ kind: "service", name: "名".repeat(120), detail: "明".repeat(256) })),
+  ];
+  const skillEntry = { ...skill.entry, requirements, description: "界".repeat(2000) };
+  /** @type {typeof legacy.entry & {requirements?: typeof requirements}} */
+  let legacyEntry = legacy.entry;
+  const academy = createAcademy({
+    dataDir: dir,
+    fetch: async (url) => {
+      if (url === ACADEMY_CATALOG_URL) {
+        return Response.json({ schemaVersion: 1, resources: [skillEntry, legacyEntry] });
+      }
+      if (url === skill.entry.url) return new Response(skill.body);
+      assert.equal(url, legacy.entry.url);
+      return new Response(legacy.body);
+    },
+  });
+
+  assert.deepEqual((await academy.refresh()).resources[0].requirements, requirements);
+  const installed = await academy.install({ ...skill.ref, confirmed: true });
+  assert.deepEqual(installed.requirements, requirements);
+  assert.deepEqual(installed.snapshot.installed[0].requirements, requirements);
+  assert.equal("requirements" in await academy.install({ ...legacy.ref, confirmed: true }), false);
+
+  const offline = createAcademy({ dataDir: dir, fetch: async () => { assert.fail("installed resources should be available offline"); } });
+  const snapshot = await offline.snapshot();
+  assert.deepEqual(snapshot.resources.find(({ id }) => id === "setup")?.requirements, requirements);
+  assert.deepEqual(snapshot.installed.find(({ id }) => id === "setup")?.requirements, requirements);
+  assert.equal(snapshot.installed.find(({ id }) => id === "legacy")?.requirements, undefined);
+  assert.deepEqual((await offline.install({ ...skill.ref, confirmed: true })).requirements, requirements);
+
+  const role = await offline.saveRole({ key: "setup", name: "Setup", resources: [skill.ref] });
+  const academyPin = offline.pinRole(role);
+  const assembled = await offline.assemble({ employee: { roleSnapshot: { capabilities: { academy: academyPin } } } });
+  assert.equal(assembled?.skillPaths.length, 1);
+
+  legacyEntry = { ...legacy.entry, requirements };
+  const refreshed = await academy.refresh();
+  assert.deepEqual(refreshed.installed.find(({ id }) => id === "legacy")?.requirements, requirements);
+  const reopened = createAcademy({ dataDir: dir, fetch: async () => { assert.fail("catalog cache should be available offline"); } });
+  assert.deepEqual((await reopened.install({ ...legacy.ref, confirmed: true })).requirements, requirements);
+
+  legacyEntry = { ...legacyEntry, sha256: "0".repeat(64) };
+  const mismatched = await academy.refresh();
+  assert.equal(mismatched.resources.find(({ id }) => id === "legacy")?.installed, false);
+  assert.equal(mismatched.installed.find(({ id }) => id === "legacy")?.requirements, undefined);
+});
+
+test("catalog rejects malformed or oversized dependency annotations", async (t) => {
+  const skill = fixture("skill", "setup", "1.0.0", { files: { "SKILL.md": "Setup notes" } });
+  const invalid = [
+    null,
+    { kind: "cli", name: "example" },
+    [null],
+    [{ kind: "unknown", name: "example" }],
+    [{ kind: "cli" }],
+    [{ kind: "cli", name: "   " }],
+    [{ kind: "cli", name: "x".repeat(121) }],
+    [{ kind: "host", name: "example", detail: 42 }],
+    [{ kind: "host", name: "example", detail: "x".repeat(257) }],
+    [{ kind: "service", name: "bad\0name" }],
+    Array.from({ length: 17 }, () => ({ kind: "cli", name: "example" })),
+  ];
+  let raw = {};
+  const academy = createAcademy({
+    dataDir: dataDir(t),
+    fetch: async () => Response.json(raw),
+  });
+  for (const requirements of invalid) {
+    raw = { schemaVersion: 1, resources: [{ ...skill.entry, requirements }] };
+    const snapshot = await academy.refresh();
+    assert.match(snapshot.catalogError ?? "", /依赖说明/);
+    assert.deepEqual(snapshot.resources, []);
+  }
+});
+
 test("employee assembly is offline and keeps the exact role and resource versions it was hired with", async (t) => {
   const dir = dataDir(t);
   const skill1 = fixture("skill", "review", "1.0.0", { files: { "SKILL.md": "Pinned v1 skill" } });
@@ -177,7 +262,7 @@ test("the release catalog installs and assembles the checked-in role and all lis
   });
   const catalog = await academy.refresh();
   assert.equal(catalog.catalogError, null);
-  assert.deepEqual(catalog.resources.map(({ kind }) => kind).sort(), ["mcp", "plugin", "role", "skill"]);
+  assert.deepEqual([...new Set(catalog.resources.map(({ kind }) => kind))].sort(), ["mcp", "plugin", "role", "skill"]);
   for (const ref of catalog.resources) await academy.install({ ...ref, confirmed: true });
   const role = catalog.resources.find(({ kind }) => kind === "role");
   assert.ok(role);
