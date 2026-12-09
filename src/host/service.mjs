@@ -7,12 +7,17 @@
  */
 import { createReply, createErrorReply, createEvent, TOPICS } from "../shared/envelope.mjs";
 import { appError } from "../shared/apperror.mjs";
+import { readCapabilitySelection, readEmployeeTools, readSystemPrompt, readTokenBudget } from "./employee-config.mjs";
 import { draftTask, rejectPrompt, resumePrompt, taskPrompt } from "./task/playbook.mjs";
-import { employeeWorkspaceDir, engineConfigDir } from "./engine/paths.mjs";
+import { randomUUID } from "node:crypto";
+import { EMPTY_GIT_BASE } from "../shared/git-baseline.mjs";
+import { gitToolEnvironment } from "./git/runtime.mjs";
+import { emptyWorkspaceDirectory, initializeEmptyWorkspace } from "./git/init-workspace.mjs";
+import { employeeWorkspaceDir } from "./engine/paths.mjs";
 import { DEFAULT_SCHEDULE, validateSchedule } from "./duty/schedule.mjs";
-import { deriveEngineBadge, installGuide } from "./engine/badge.mjs";
 import { extendBudgetBy50 } from "./cost/budget.mjs";
 import { existsSync } from "node:fs";
+import { realpath } from "node:fs/promises";
 import {
   deleteModel,
   deleteProvider,
@@ -123,28 +128,31 @@ function requirePositiveId(payload, field) {
  * @property {(companyId: number, mode: "on" | "off") => { phase: "on" | "grace" | "off" }} applyOverride
  * @property {() => Promise<number>} pauseAll
  *
- * @typedef {(engine: string) => { resumes: boolean }} EngineCapabilities
- *   票 10: 引擎能力声明（宁可给重跑 —— 拿不到 true 就按「不能续跑」办）。
- *
  * @param {{
  *   store: ReturnType<import("./store.mjs").openStore>,
  *   hostInfo: { pid: number, startedAt: string },
  *   runManager?: ReturnType<import("./engine/run-manager.mjs").createRunManager>,
- *   git?: Pick<import("./git/reader.mjs").GitReader, "head" | "audit">,
+ *   git?: Pick<import("./git/reader.mjs").GitReader, "head" | "audit" | "workspace">,
+ *   taskWorktrees?: ReturnType<import("./git/worktrees.mjs").createTaskWorktrees>,
  *   duty?: DutyDoor,
- *   engineProbe?: { startProbe(engine: string): Promise<{ status: string }> },
- *   engineFacts?: (engine: string) => { configured: boolean },
- *   engineCapabilities?: EngineCapabilities,
- *   notifyDomain?: (payload: Record<string, unknown>) => void,
- *   academy?: {
- *     probe(): Promise<{ available: boolean, version: string | null, reason: string | null }>,
- *     snapshot(): Promise<unknown>,
- *     install(payload: unknown): Promise<{ ok: true, echo: string, snapshot: unknown }>,
- *     dispatch(payload: unknown): Promise<{ ok: true, echo: string, snapshot: unknown }>,
- *   },
+ *   academy?: ReturnType<import("./academy/native.mjs").createAcademy>,
  * }} deps
  */
-export function createService({ store, hostInfo, runManager, git, duty, engineProbe, engineFacts, engineCapabilities, notifyDomain, academy }) {
+export function createService({ store, hostInfo, runManager, git, duty, academy, taskWorktrees }) {
+  /** @param {import("./store.mjs").RoleRow} role @param {import("./employee-config.mjs").EmployeeCapabilities} [current] */
+  async function employeeCatalog(role, current) {
+    if (academy) return academy.employeeCatalog(role, current);
+    return { skills: [], mcpServers: [], systemPrompt: role.manifest.persona, tools: role.manifest.tools };
+  }
+
+  /** @param {import("./store.mjs").RoleRow} role @param {ReturnType<typeof readCapabilitySelection>} [selection] */
+  function pinAcademy(role, selection) {
+    const pin = requireAcademy().pinRole(role, selection);
+    const keys = (/** @type {string} */ kind) => pin.resources.filter((ref) => ref.kind === kind)
+      .map((ref) => `${ref.kind}:${ref.id}@${ref.version}`);
+    return { skills: keys("skill"), mcpServers: keys("mcp"), academy: pin };
+  }
+
   /** 引擎运行方法共用同一道闸门：没有 run manager 就没有 run.*。 */
   function requireRunManager() {
     if (!runManager) throw appError("engine_unavailable", "引擎运行时未启动");
@@ -157,9 +165,19 @@ export function createService({ store, hostInfo, runManager, git, duty, enginePr
     return git;
   }
 
-  /** 票 a03: 学院门（vendored neo CLI 面板）。没接上门 = 可读的 academy_unavailable。 */
+  /** @param {unknown} directory @param {boolean} [offerInitialization] */
+  async function readGitWorkspace(directory, offerInitialization = false) {
+    const result = await requireGit().workspace(directory);
+    if (result.ok) return result;
+    if (offerInitialization && result.code === "not_a_git_workspace" && await emptyWorkspaceDirectory(directory)) {
+      throw appError("workspace_initialization_required", "可以在所选空目录初始化 Git，确认后继续。");
+    }
+    throw appError(result.code, result.message);
+  }
+
+  /** 学院资源安装与角色装配由宿主管理。 */
   function requireAcademy() {
-    if (!academy) throw appError("academy_unavailable", "学院未接线（本宿主没有 vendored Neo CLI 面板门）");
+    if (!academy) throw appError("academy_unavailable", "学院未启动");
     return academy;
   }
 
@@ -202,29 +220,20 @@ export function createService({ store, hostInfo, runManager, git, duty, enginePr
   }
 
   /**
-   * 票 10 canResume：两道都过才给「续跑」——
-   *   ① 引擎能力声明 resumes=true（没有声明 = 没有能力，宁可给重跑）；
-   *   ② 恢复指针在场：pi 的指针是会话文件（当场 existsSync），codex 的
-   *      thread:<uuid> 活在引擎私有 CODEX_HOME 里、无法廉价的查文件，
-   *      按「有指针就信」。指针 null/空（首轮崩溃且从没落过指针）→ 只能重跑。
+   * Interrupted pi runs are resumable while their session file exists.
    *
    * @param {string} engine
    * @param {string | null | undefined} pointer
    * @returns {{ canResume: boolean, hint: string | null }}
    */
   function resumableVerdict(engine, pointer) {
-    const resumes = engineCapabilities?.(engine)?.resumes === true;
-    if (!resumes) {
-      return { canResume: false, hint: `引擎 ${engine} 没有声明「可恢复会话」：这张只能重跑。` };
+    if (engine !== "pi") {
+      return { canResume: false, hint: `会话来自旧版引擎 ${engine}，请使用内置 pi 重跑。` };
     }
     if (pointer === null || pointer === undefined || String(pointer).length === 0) {
       return { canResume: false, hint: "引擎会话的恢复指针不在（这一轮从没跑完过）：只能重跑。" };
     }
-    if (
-      !String(pointer).startsWith("thread:") &&
-      !String(pointer).startsWith("acp:") &&
-      !existsSync(String(pointer))
-    ) {
+    if (!existsSync(pointer)) {
       return { canResume: false, hint: "引擎的会话文件已经不在了：只能重跑。" };
     }
     return { canResume: true, hint: null };
@@ -250,43 +259,33 @@ export function createService({ store, hostInfo, runManager, git, duty, enginePr
     } catch {
       // A bad provider entry must not block saving the rest of the library.
     }
-    // 票 a02: dsh profiles are per employee now; the adapter re-derives the
-    // employee's patch when its ACP server (re)starts, and the library
-    // fingerprint change restarts that server on the next run.
   }
 
-  /** @param {string} engine */
-  function requireAdmittedEngine(engine) {
-    const state = store.engineState(engine);
-    if (!state) throw appError("unknown_engine", `no engine ${engine}`);
-    if (!state.enabled) throw appError("engine_not_admitted", `${engine} 尚未准入（未通过探针且未手动启用）`);
-    return state;
+  /** @param {Record<string, unknown>} record */
+  function requirePiEngine(record) {
+    if (record.engine !== undefined && record.engine !== "pi") {
+      throw appError("unsupported_engine", "Cubicle 只支持内置 pi 引擎。");
+    }
   }
 
   /**
-   * Resolve a model choice for an engine, turning library errors into
-   * user-facing host errors.
-   * @param {string} engine
    * @param {Record<string, unknown>} manifest
    */
-  function resolveChoice(engine, manifest) {
-    const library = readModelLibrary(store.dataDir);
-    return resolveModelForManifest(library, engine, manifest);
+  function resolveChoice(manifest) {
+    return resolveModelForManifest(readModelLibrary(store.dataDir), "pi", manifest);
   }
 
   /**
    * @param {unknown} payload
-   * @returns {{ engine: string, provider: string, model: string, reasoningEffort: string | null } | null}
+   * @returns {{ provider: string, model: string, reasoningEffort: string | null } | null}
    */
   function readModelChoice(payload) {
     const record = /** @type {Record<string, unknown>} */ (payload ?? {});
-    if (typeof record.engine !== "string" || record.engine.trim().length === 0) return null;
     if (typeof record.provider !== "string" || record.provider.trim().length === 0) return null;
     if (typeof record.model !== "string" || record.model.trim().length === 0) return null;
     const reasoning =
       typeof record.reasoningEffort === "string" && record.reasoningEffort.length > 0 ? record.reasoningEffort : null;
     return {
-      engine: record.engine.trim(),
       provider: record.provider.trim(),
       model: record.model.trim(),
       reasoningEffort: reasoning,
@@ -316,8 +315,8 @@ export function createService({ store, hostInfo, runManager, git, duty, enginePr
 
   /**
    * Auto-reassign employees that would be orphaned by a delete (Q33 B).
-   * Throws (and blocks the delete) when an engine has no compatible fallback.
-   * @param {{ id: number, name: string, roleSnapshot: { engine?: string } }[]} affected
+   * Blocks the delete when pi has no compatible fallback.
+   * @param {{ id: number, name: string }[]} affected
    * @param {{ providerKey: string, modelId?: string }} removal
    */
   function reassignEmployees(affected, removal) {
@@ -326,14 +325,13 @@ export function createService({ store, hostInfo, runManager, git, duty, enginePr
     /** @type {{ employeeId: number, name: string, engine: string, ref: string }[]} */
     const reassigned = [];
     for (const employee of affected) {
-      const engine = String(employee.roleSnapshot.engine ?? "pi");
       let resolved;
       try {
-        resolved = resolveModelForManifest(library, engine, { provider: "", model: "default" });
+        resolved = resolveModelForManifest(library, "pi", { provider: "", model: "default" });
       } catch (err) {
         throw appError(
           "model_in_use",
-          `${employee.name} 正在使用这个模型，且 ${engine} 没有可回迁的兼容模型：先给 ${engine} 配置一个模型，再删除。`,
+          `${employee.name} 正在使用这个模型。请先为 pi 配置兼容模型再删除。`,
         );
       }
       store.updateEmployee({
@@ -342,7 +340,7 @@ export function createService({ store, hostInfo, runManager, git, duty, enginePr
         model: resolved.model.id,
         reasoningEffort: resolved.reasoningEffort,
       });
-      reassigned.push({ employeeId: employee.id, name: employee.name, engine, ref: resolved.ref });
+      reassigned.push({ employeeId: employee.id, name: employee.name, engine: "pi", ref: resolved.ref });
     }
     return reassigned;
   }
@@ -353,6 +351,16 @@ export function createService({ store, hostInfo, runManager, git, duty, enginePr
   const methods = {
     "office.get"(payload) {
       return { payload: { ...store.officeSnapshot(), host: hostInfo } };
+    },
+
+    "settings.gitIdentity.get"() {
+      return { payload: { identity: store.getGitIdentity() } };
+    },
+
+    "settings.gitIdentity.set"(payload) {
+      const identity = { name: requireName(payload, "name"), email: requireName(payload, "email") };
+      gitToolEnvironment(identity, { env: {}, gitExecutable: "git" });
+      return { payload: { identity: store.setGitIdentity(identity) } };
     },
 
     "company.create"(payload) {
@@ -366,13 +374,43 @@ export function createService({ store, hostInfo, runManager, git, duty, enginePr
     "projectGroup.create"(payload) {
       const companyId = requirePositiveId(payload, "companyId");
       const name = requireName(payload, "name");
-      const group = store.createProjectGroup({ companyId, name });
-      store.setActive({ companyId, groupId: group.id });
-      const desks = store.listDesks({ groupId: group.id });
-      return {
-        payload: { group, desks },
-        event: { reason: "projectGroup.create", groupId: group.id },
+      const directory = /** @type {{workspaceRoot?: unknown}} */ (payload ?? {}).workspaceRoot;
+      if (!store.companyExists(companyId)) throw appError("unknown_company", `no company with id ${companyId}`);
+      const create = (/** @type {string | null} */ workspaceRoot) => {
+        const group = store.createProjectGroup({ companyId, name, workspaceRoot });
+        store.setActive({ companyId, groupId: group.id });
+        const desks = store.listDesks({ groupId: group.id });
+        return {
+          payload: { group, desks },
+          event: { reason: "projectGroup.create", groupId: group.id },
+        };
       };
+      return directory === undefined || directory === null
+        ? create(null)
+        : readGitWorkspace(directory, true).then(({ workspaceRoot }) => create(workspaceRoot));
+    },
+
+    async "projectGroup.setWorkspace"(payload) {
+      const groupId = requirePositiveId(payload, "groupId");
+      if (store.groupById(groupId) === null) throw appError("unknown_group", `no project group with id ${groupId}`);
+      const directory = /** @type {{workspaceRoot?: unknown}} */ (payload ?? {}).workspaceRoot;
+      const { workspaceRoot } = await readGitWorkspace(directory, true);
+      const group = store.setProjectGroupWorkspace({ groupId, workspaceRoot });
+      return { payload: { group }, event: { reason: "projectGroup.setWorkspace", groupId } };
+    },
+
+    /** Called only by main after the native directory confirmation. */
+    async "projectGroup.initWorkspace"(payload) {
+      const directory = /** @type {{workspaceRoot?: unknown}} */ (payload ?? {}).workspaceRoot;
+      const reader = requireGit();
+      const current = await reader.workspace(directory);
+      if (current.ok && current.workspaceRoot === directory) return { payload: { workspaceRoot: current.workspaceRoot } };
+      if (current.ok) throw appError("workspace_changed", "选中的目录已属于其他 Git 工作树，请重新选择。");
+      if (current.code !== "not_a_git_workspace") throw appError(current.code, current.message);
+      if (typeof directory !== "string") throw appError("invalid_workspace_path", "请选择有效的目录。");
+      await initializeEmptyWorkspace(directory, store.getGitIdentity());
+      const { workspaceRoot } = await readGitWorkspace(directory);
+      return { payload: { workspaceRoot } };
     },
 
     "role.list"() {
@@ -385,72 +423,17 @@ export function createService({ store, hostInfo, runManager, git, duty, enginePr
       return { payload: { employees: store.listEmployeesForCompany({ companyId }) } };
     },
 
-    // — engines (ticket 11: 徽章三态 / 准入探针 / 手动带风险启用 / 切换) —
-
-    "engine.list"() {
-      const engines = store.listEngineStates().map((state) => ({
-        ...state,
-        badge: deriveEngineBadge({
-          installed: state.installed,
-          configured: engineFacts?.(state.engine)?.configured ?? false,
-        }),
-        installGuide: state.installed !== true ? installGuide(state.engine) : null,
-      }));
-      return { payload: { engines } };
-    },
-
-    "engine.enable"(payload) {
-      const engine = requireName(payload, "engine");
-      const manualOverride = Boolean(/** @type {Record<string, unknown>} */ (payload ?? {}).manualOverride);
-      const state = store.engineState(engine);
-      if (!state) throw appError("unknown_engine", `no engine ${engine}`);
-      // 只有探针通过才可无脑启用；否则必须显式带风险手动启用。
-      if (!manualOverride && state.probeStatus !== "passed") {
-        throw appError("probe_required", "引擎尚未通过准入探针；如仍要启用，请勾选「带风险启用」。");
+    async "employee.capabilities"(payload) {
+      const record = /** @type {Record<string, unknown>} */ (payload ?? {});
+      if (record.employeeId !== undefined) {
+        const employee = store.employeeById(requirePositiveId(payload, "employeeId"));
+        if (!employee) throw appError("unknown_employee", "找不到该员工");
+        if (!employee.role) throw appError("unknown_role", "找不到该员工的角色");
+        return { payload: await employeeCatalog(employee.role, employee.roleSnapshot.capabilities) };
       }
-      store.setEngineEnabled({ engine, enabled: true, manualOverride: state.probeStatus !== "passed" });
-      return {
-        payload: { engine: store.engineState(engine) },
-        event: { reason: "engine.enable", engine, manualOverride },
-      };
-    },
-
-    "engine.probe"(payload) {
-      const engine = requireName(payload, "engine");
-      if (!engineProbe) throw appError("engine_unavailable", "探针运行时未启动");
-      const state = store.engineState(engine);
-      if (!state) throw appError("unknown_engine", `no engine ${engine}`);
-      if (state.probeStatus === "running") throw appError("engine_probe_running", `${engine} 的探针正在运行`);
-      // The reply only says "started"; the probe runs several engine turns and
-      // lands its verdict through the store + a later domain.changed.
-      store.setEngineProbeResult({ engine, status: "running" });
-      engineProbe
-        .startProbe(engine)
-        .then((result) => {
-          notifyDomain?.({ reason: "engine.probe", engine, status: result.status });
-        })
-        .catch((err) => {
-          notifyDomain?.({ reason: "engine.probe", engine, status: "failed", error: err instanceof Error ? err.message : String(err) });
-        });
-      return { payload: { started: true, engine }, event: { reason: "engine.probe.start", engine } };
-    },
-
-    "employee.setEngine"(payload) {
-      const employeeId = requirePositiveId(payload, "employeeId");
-      const engine = requireName(payload, "engine");
-      requireAdmittedEngine(engine);
-      if (!store.employeeById(employeeId)) throw appError("unknown_employee", `no employee with id ${employeeId}`);
-      // Switching engine chooses that engine's default/first-compatible model;
-      // the old engine's model ref is not allowed to leak across protocols.
-      const resolved = resolveChoice(engine, { provider: "", model: "default", reasoningEffort: null });
-      const employee = store.updateEmployee({
-        employeeId,
-        engine,
-        provider: resolved.provider.key,
-        model: resolved.model.id,
-        reasoningEffort: resolved.reasoningEffort,
-      });
-      return { payload: { employee }, event: { reason: "employee.setEngine", employeeId, engine } };
+      const role = store.listRoles().find((entry) => entry.id === requirePositiveId(payload, "roleId"));
+      if (!role) throw appError("unknown_role", "找不到该招聘角色");
+      return { payload: await employeeCatalog(role) };
     },
 
     "employee.hire"(payload) {
@@ -467,30 +450,39 @@ export function createService({ store, hostInfo, runManager, git, duty, enginePr
       const appearance = readAppearance(record.appearance);
       const role = store.listRoles().find((entry) => entry.id === roleId);
       if (!role) throw appError("unknown_role", `no role with id ${roleId}`);
-      const engine = typeof record.engine === "string" && record.engine.trim().length > 0
-        ? record.engine.trim()
-        : String(role.manifest.engine ?? "pi");
-      requireAdmittedEngine(engine);
+      const systemPrompt = readSystemPrompt(record.systemPrompt);
+      const selection = readCapabilitySelection(record.capabilities);
+      requirePiEngine(record);
+      const tools = readEmployeeTools(record.tools);
+      const tokenBudgetPerTask = readTokenBudget(record.tokenBudgetPerTask);
       const explicit = readModelChoice(payload);
-      const resolved = resolveChoice(engine, {
+      const resolved = resolveChoice({
         provider: explicit?.provider ?? "",
         model: explicit?.model ?? "default",
         reasoningEffort: explicit?.reasoningEffort ?? null,
       });
-      const { employee, desk } = store.hireEmployee({
-        deskId,
-        roleId,
-        name: /** @type {string | undefined} */ (rawName ?? undefined),
-        appearance,
-        engine,
-        provider: resolved.provider.key,
-        model: resolved.model.id,
-        reasoningEffort: resolved.reasoningEffort,
-      });
-      return {
-        payload: { employee, desk },
-        event: { reason: "employee.hire", employeeId: employee.id, deskId },
-      };
+      /** @param {import("./employee-config.mjs").EmployeeCapabilities} [capabilities] */
+      function commit(capabilities) {
+        const { employee, desk } = store.hireEmployee({
+          deskId,
+          roleId,
+          name: /** @type {string | undefined} */ (rawName ?? undefined),
+          appearance,
+          engine: "pi",
+          provider: resolved.provider.key,
+          model: resolved.model.id,
+          reasoningEffort: resolved.reasoningEffort,
+          systemPrompt,
+          tools,
+          tokenBudgetPerTask,
+          capabilities,
+        });
+        return {
+          payload: { employee, desk },
+          event: { reason: "employee.hire", employeeId: employee.id, deskId },
+        };
+      }
+      return commit(academy || selection ? pinAcademy(role, selection) : undefined);
     },
 
     "employee.update"(payload) {
@@ -502,49 +494,48 @@ export function createService({ store, hostInfo, runManager, git, duty, enginePr
         throw appError("invalid_payload", "name must be a string");
       }
       const appearance = readAppearance(record.appearance);
-      const engine = typeof record.engine === "string" && record.engine.trim().length > 0
-        ? record.engine.trim()
-        : String(existing.roleSnapshot.engine ?? "pi");
+      const systemPrompt = readSystemPrompt(record.systemPrompt);
+      const selection = readCapabilitySelection(record.capabilities);
+      requirePiEngine(record);
+      const tools = readEmployeeTools(record.tools);
+      const tokenBudgetPerTask = readTokenBudget(record.tokenBudgetPerTask);
       const modelTouched =
         typeof record.provider === "string" ||
         typeof record.model === "string" ||
         typeof record.reasoningEffort === "string" ||
         record.reasoningEffort === null;
-      // A name-only edit must not be blocked by an old, pre-library model ref.
-      if (modelTouched) {
-        requireAdmittedEngine(engine);
-        const explicit = readModelChoice({ ...record, engine });
-        const resolved = resolveChoice(engine, {
-          provider: explicit?.provider ?? (typeof record.provider === "string" ? record.provider : existing.roleSnapshot.provider ?? ""),
-          model: explicit?.model ?? (typeof record.model === "string" ? record.model : existing.roleSnapshot.model ?? "default"),
-          reasoningEffort:
-            record.reasoningEffort === null
-              ? null
-              : (explicit?.reasoningEffort ?? existing.roleSnapshot.reasoningEffort ?? null),
-        });
-        const employee = store.updateEmployee({
-          employeeId,
-          name: typeof record.name === "string" ? record.name : undefined,
-          appearance,
-          engine,
-          provider: resolved.provider.key,
-          model: resolved.model.id,
-          reasoningEffort: resolved.reasoningEffort,
-        });
-        return {
-          payload: { employee },
-          event: { reason: "employee.update", employeeId, engine },
-        };
-      }
-      const employee = store.updateEmployee({
-        employeeId,
-        name: typeof record.name === "string" ? record.name : undefined,
-        appearance,
-      });
-      return { payload: { employee }, event: { reason: "employee.update", employeeId } };
+      const commit = (/** @type {import("./employee-config.mjs").EmployeeCapabilities | undefined} */ capabilities) => {
+        // Personal instructions and resources are independent of model validity.
+        const base = { employeeId, name: typeof record.name === "string" ? record.name : undefined, appearance, systemPrompt, capabilities, tools, tokenBudgetPerTask };
+        let employee;
+        if (modelTouched) {
+          const explicit = readModelChoice(record);
+          const resolved = resolveChoice({
+            provider: explicit?.provider ?? (typeof record.provider === "string" ? record.provider : existing.roleSnapshot.provider ?? ""),
+            model: explicit?.model ?? (typeof record.model === "string" ? record.model : existing.roleSnapshot.model ?? "default"),
+            reasoningEffort:
+              record.reasoningEffort === null
+                ? null
+                : (explicit?.reasoningEffort ?? existing.roleSnapshot.reasoningEffort ?? null),
+          });
+          employee = store.updateEmployee({
+            ...base,
+            engine: "pi",
+            provider: resolved.provider.key,
+            model: resolved.model.id,
+            reasoningEffort: resolved.reasoningEffort,
+          });
+        } else {
+          employee = store.updateEmployee(base);
+        }
+        return { payload: { employee }, event: { reason: "employee.update", employeeId, ...(modelTouched ? { engine: "pi" } : {}) } };
+      };
+      if (record.refreshAcademy !== true) return commit(undefined);
+      if (!existing.role) throw appError("unknown_role", "找不到该员工的角色");
+      return commit(pinAcademy(existing.role, selection));
     },
 
-    // — engine-agnostic model library (ticket 14) —
+    // — model library for the built-in pi runtime —
 
     "model.library"() {
       return { payload: publicModelLibrary(readModelLibrary(store.dataDir)) };
@@ -609,6 +600,7 @@ export function createService({ store, hostInfo, runManager, git, duty, enginePr
     //   events arrive on the run.event topic, streamed by the run manager.
 
     "run.start"(payload) {
+      requirePiEngine(/** @type {Record<string, unknown>} */ (payload ?? {}));
       const employeeId = requirePositiveId(payload, "employeeId");
       const text = requireName(payload, "text");
       gateOffDuty(employeeId);
@@ -659,19 +651,30 @@ export function createService({ store, hostInfo, runManager, git, duty, enginePr
         ? record.acceptance.map((line) => String(line).trim()).filter((line) => line.length > 0)
         : draft.acceptance;
 
-      // The git door decides usability BEFORE a task exists: an
-      // unversioned workspace cannot record a start HEAD (票 05 验收 5).
-      // A workspace belongs to the employee, not the currently selected
-      // engine: switching pi→codex must not move the task to an empty repo
-      // (ticket-11 review: baseHead would not exist there).
-      const workspaceDir = employeeWorkspaceDir(store.dataDir, employeeId);
-      const head = await requireGit().head(workspaceDir);
+      // Snapshot the binding before probing HEAD. A later rebind applies only
+      // to newly created tasks, including across renderer/host restarts.
+      const workspaceRoot = store.groupById(groupId)?.workspaceRoot ?? null;
+      const workspaceDir = workspaceRoot ?? employeeWorkspaceDir(store.dataDir, employeeId);
+      const workspace = workspaceRoot !== null || taskWorktrees ? await readGitWorkspace(workspaceDir) : null;
+      const head = workspace ?? await requireGit().head(workspaceDir);
       if (!head.ok) throw appError(head.code, head.message);
-
+      if (workspace) {
+        const expectedRoot = workspaceRoot ?? await realpath(workspaceDir);
+        if (workspace.workspaceRoot !== expectedRoot) {
+          throw appError("not_a_git_workspace", "请选择 Git 工作树的根目录作为项目工作区。");
+        }
+      }
+      if (taskWorktrees && head.sha === EMPTY_GIT_BASE) {
+        throw appError("worktree_no_base", "项目尚无起点提交，请使用 Cubicle 初始化仓库后再派单。");
+      }
+      const worktree = taskWorktrees && workspace
+        ? taskWorktrees.plan({ taskId: randomUUID(), projectDir: workspace.workspaceRoot, baseSha: head.sha })
+        : undefined;
       const task = store.createTask({
         groupId,
         employeeId,
-        workspaceDir,
+        workspaceDir: worktree?.workspaceDir ?? workspaceDir,
+        worktree,
         title: text,
         goal,
         playbook,
@@ -709,9 +712,20 @@ export function createService({ store, hostInfo, runManager, git, duty, enginePr
      */
     "task.accept"(payload) {
       const taskId = requirePositiveId(payload, "taskId");
-      if (!store.taskById(taskId)) throw appError("unknown_task", `no task with id ${taskId}`);
-      const task = store.setTaskStatus(taskId, "done");
-      return { payload: { task }, event: { reason: "task.accept", taskId } };
+      const current = store.taskById(taskId);
+      if (!current) throw appError("unknown_task", `no task with id ${taskId}`);
+      const reply = (/** @type {import("./store.mjs").TaskRow} */ task) => ({
+        payload: { task }, event: { reason: "task.accept", taskId },
+      });
+      return current.worktree
+        ? requireRunManager().releaseTaskWorktree(taskId, { accepting: true }).then(({ task }) => reply(task))
+        : reply(store.setTaskStatus(taskId, "done"));
+    },
+
+    async "task.releaseWorktree"(payload) {
+      const taskId = requirePositiveId(payload, "taskId");
+      const outcome = await requireRunManager().releaseTaskWorktree(taskId);
+      return { payload: outcome, event: { reason: "task.releaseWorktree", taskId } };
     },
 
     /**
@@ -752,8 +766,16 @@ export function createService({ store, hostInfo, runManager, git, duty, enginePr
       if (task.status !== "running") {
         throw appError("invalid_transition", "只有「进行中」的工单能取消。");
       }
-      // validation is synchronous; the engine cancel handshake settles later
-      void requireRunManager().abort({ employeeId: task.employeeId });
+      const manager = requireRunManager();
+      if (manager.activeRuns().some((run) => run.taskId === taskId)) {
+        void manager.abort({ employeeId: task.employeeId });
+      } else {
+        const latest = store.latestTaskSessionForTask(taskId)?.status;
+        if (latest !== "paused" && latest !== "interrupted") {
+          throw appError("no_active_run", "这张工单当前没有可取消的执行。");
+        }
+        store.setTaskStatus(taskId, "failed");
+      }
       return { payload: { ok: true, taskId }, event: { reason: "task.cancel", taskId } };
     },
 
@@ -793,6 +815,7 @@ export function createService({ store, hostInfo, runManager, git, duty, enginePr
       return {
         payload: {
           task,
+          worktree: task.worktree && { ...task.worktree, canRelease: task.worktree.releasedAt === null && (task.status === "failed" || task.status === "done") },
           sessions,
           artifacts: store.listArtifacts({ taskId }),
           // 票 06/12: the decision surface reads the latest closed round by
@@ -915,7 +938,9 @@ export function createService({ store, hostInfo, runManager, git, duty, enginePr
      */
     "task.rerun"(payload) {
       const taskId = requirePositiveId(payload, "taskId");
-      const { task } = requireInterruptedShape(taskId);
+      const task = store.taskById(taskId);
+      if (!task) throw appError("unknown_task", `no task with id ${taskId}`);
+      if (!(task.status === "failed" && task.worktree)) requireInterruptedShape(taskId);
       gateOffDuty(task.employeeId);
       if (task.status === "running") store.setTaskStatus(taskId, "failed");
       const { run, session } = requireRunManager().start({
@@ -938,22 +963,6 @@ export function createService({ store, hostInfo, runManager, git, duty, enginePr
       requireInterruptedShape(taskId);
       const task = store.setTaskStatus(taskId, "failed");
       return { payload: { task }, event: { reason: "task.abandon", taskId } };
-    },
-
-    /**
-     * 引擎中心（票 08 外壳）：引擎名 + 配置目录路径。引擎卡徽章 / 可用性探针
-     * 属票 11 — 这里只把「有哪些引擎、配置放哪」这条查询立起来，卡片插槽留给
-     * 它。引擎集合从角色 manifest 里出现过的引擎去重（预设全是 pi；将来
-     * 招聘 codex 员工，它的引擎自然进列表）。
-     */
-    "engine.overview"() {
-      // Fixed engine set (ticket 14): pi / codex / dsh are the adapters the
-      // app ships; the model library, not role manifests, decides what they use.
-      const engines = store.listEngineStates().map((state) => ({
-        name: state.engine,
-        configDir: engineConfigDir(store.dataDir, state.engine),
-      }));
-      return { payload: { engines, dataDir: store.dataDir } };
     },
 
     "office.setActive"(payload) {
@@ -1031,23 +1040,22 @@ export function createService({ store, hostInfo, runManager, git, duty, enginePr
       return { payload: { phase }, event: { reason: "duty.override", companyId } };
     },
 
-    // — 票 a03: 学院浮层 — snapshot 是列表（含只读降级位）；装/下发都经
-    //   vendored Neo CLI，失败以 { code, message } 错误信封回显（preload
-    //   原样转成纯对象）。写完角色装配会刷投影缓存，办公室侧数据跟着变，
-    //   所以配 domain.changed 事件。
-
     async "academy.snapshot"() {
       return { payload: await requireAcademy().snapshot() };
+    },
+
+    async "academy.refresh"() {
+      return { payload: await requireAcademy().refresh() };
+    },
+
+    async "academy.role.save"(payload) {
+      const role = await requireAcademy().saveRole(payload);
+      return { payload: { role }, event: { reason: "academy.role.save", roleKey: role.key } };
     },
 
     async "academy.install"(payload) {
       const result = await requireAcademy().install(payload);
       return { payload: result, event: { reason: "academy.install" } };
-    },
-
-    async "academy.dispatch"(payload) {
-      const result = await requireAcademy().dispatch(payload);
-      return { payload: result, event: { reason: "academy.dispatch" } };
     },
 
     /**
@@ -1059,6 +1067,11 @@ export function createService({ store, hostInfo, runManager, git, duty, enginePr
       if (!duty) throw appError("duty_unavailable", "上下班调度未启动");
       const paused = await duty.pauseAll();
       return { payload: { paused } };
+    },
+
+    /** Query the live run pool across every company, independently of task status. */
+    "host.exitStatus"() {
+      return { payload: { hasActiveRuns: requireRunManager().activeRuns().length > 0 } };
     },
 
     /** 退出「等完成」的地基：等 run 池安静再回答。 */

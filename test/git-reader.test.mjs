@@ -1,11 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { createGitReader } from "../src/host/git/reader.mjs";
+import { EMPTY_GIT_BASE } from "../src/shared/git-baseline.mjs";
 
 /**
  * Real-git tests: the reader speaks to an actual repository in a temp dir
@@ -18,7 +19,7 @@ import { createGitReader } from "../src/host/git/reader.mjs";
 async function withRepo(name) {
   const root = await mkdtemp(path.join(tmpdir(), `cubicle-git-${name}-`));
   const workspace = path.join(root, "workspace");
-  mkdir(workspace, { recursive: true });
+  await mkdir(workspace, { recursive: true });
   const git = (/** @type {string[]} */ args) =>
     execFileSync("git", ["-C", workspace, ...args], { encoding: "utf8" });
   if (name !== "plain" && name !== "empty") {
@@ -88,6 +89,95 @@ test("head on a repository without commits is reported distinctly", async () => 
   }
 });
 
+for (const format of ["sha1", "sha256"]) {
+  test(`empty tree baseline tracks uncommitted files and the first ${format} commit`, async () => {
+    const { workspace, git, dispose } = await withRepo("empty");
+    const reader = createGitReader();
+    try {
+      git(["init", "-q", "-b", "main", `--object-format=${format}`]);
+      const nested = path.join(workspace, "nested");
+      await mkdir(nested);
+      const baseline = await reader.workspace(nested);
+      assert.equal(baseline.ok, true);
+      if (!baseline.ok) return;
+      assert.equal(baseline.sha, EMPTY_GIT_BASE);
+      assert.equal(baseline.workspaceRoot, await realpath(workspace));
+      const blank = await reader.diffInfo(workspace, baseline.sha);
+      assert.deepEqual(blank, { ok: true, headNow: EMPTY_GIT_BASE, stat: "", nameStatus: [], porcelain: "" });
+
+      await writeFile(path.join(workspace, "tracked.txt"), "staged\n");
+      git(["add", "tracked.txt"]);
+      await writeFile(path.join(nested, "文件 with spaces.txt"), "untracked\n");
+      await writeFile(path.join(workspace, ".gitignore"), "ignored.txt\n");
+      await writeFile(path.join(workspace, "ignored.txt"), "ignored\n");
+      const withChanges = await reader.diffInfo(workspace, baseline.sha);
+      assert.equal(withChanges.ok, true);
+      if (!withChanges.ok) return;
+      assert.equal(withChanges.headNow, EMPTY_GIT_BASE);
+      assert.deepEqual(withChanges.nameStatus, [
+        { status: "A", path: "tracked.txt" },
+        { status: "A", path: ".gitignore" },
+        { status: "A", path: "nested/文件 with spaces.txt" },
+      ]);
+      assert.match(withChanges.stat, /2 个未跟踪文件/);
+      assert.match(withChanges.porcelain, /\?\? "?nested\//);
+      assert.equal((await reader.head(workspace)).ok, false);
+      assert.equal(git(["ls-files", "--cached"]).trim(), "tracked.txt");
+
+      git(["-c", "user.name=fixture", "-c", "user.email=fixture@example.test", "-c", "commit.gpgSign=false", "commit", "-qm", "first"]);
+      const committed = await reader.diffInfo(workspace, baseline.sha);
+      assert.equal(committed.ok, true);
+      if (!committed.ok) return;
+      assert.equal(committed.headNow, git(["rev-parse", "HEAD"]).trim());
+      assert.deepEqual(committed.nameStatus, withChanges.nameStatus);
+    } finally {
+      await dispose();
+    }
+  });
+}
+
+test("invalid HEAD and damaged refs are rejected as workspaces", async () => {
+  const { workspace, git, dispose } = await withRepo("empty");
+  const reader = createGitReader();
+  try {
+    git(["init", "-q", "-b", "main", "--object-format=sha1", "--ref-format=files"]);
+    const ref = path.join(workspace, ".git", "refs", "heads", "main");
+    for (const content of ["broken", "1".repeat(40), "ref: refs/heads/missing"]) {
+      await writeFile(ref, `${content}\n`);
+      const result = await reader.workspace(workspace);
+      assert.equal(result.ok ? result.sha : result.code, "invalid_git_head");
+    }
+    await writeFile(path.join(workspace, ".git", "HEAD"), "ref: refs/heads/..\n");
+    const malformed = await reader.workspace(workspace);
+    assert.equal(malformed.ok ? malformed.sha : malformed.code, "invalid_git_head");
+  } finally {
+    await dispose();
+  }
+});
+
+test("older Git fallback accepts a missing ref and rejects a dangling loose ref", async () => {
+  const { workspace, git, dispose } = await withRepo("empty");
+  const reader = createGitReader({
+    runCommand(args, cwd) {
+      if (args[0] === "show-ref" && args[1] === "--exists") {
+        return { status: 129, stdout: "", stderr: "unknown option 'exists'", failedToStart: false };
+      }
+      const result = spawnSync("git", ["-C", cwd, ...args], { encoding: "utf8" });
+      return { status: result.status ?? -1, stdout: result.stdout, stderr: result.stderr, failedToStart: result.error !== undefined };
+    },
+  });
+  try {
+    git(["init", "-q", "-b", "main", "--ref-format=files"]);
+    const baseline = await reader.workspace(workspace);
+    assert.equal(baseline.ok ? baseline.sha : baseline.code, EMPTY_GIT_BASE);
+    await writeFile(path.join(workspace, ".git", "refs", "heads", "main"), "ref: refs/heads/missing\n");
+    const damaged = await reader.workspace(workspace);
+    assert.equal(damaged.ok ? damaged.sha : damaged.code, "invalid_git_head");
+  } finally {
+    await dispose();
+  }
+});
+
 test("diffInfo lists everything changed since the recorded start HEAD, committed or not", async () => {
   const { workspace, git, dispose } = await withRepo("diff");
   const reader = createGitReader();
@@ -131,7 +221,10 @@ test("the reader refuses every non-read-only git command without spawning it", a
     git(["add", "-A"]);
     git(["commit", "-m", "base"]);
 
-    for (const args of [["add", "-A"], ["commit", "-m", "app wrote this"], ["push"], ["reset", "--hard"]]) {
+    for (const args of [
+      ["add", "-A"], ["commit", "-m", "app wrote this"], ["push"], ["reset", "--hard"],
+      ["symbolic-ref", "HEAD", "refs/heads/other"], ["symbolic-ref", "--delete", "HEAD"],
+    ]) {
       assert.throws(
         () => reader.exec(args, workspace),
         (/** @type {{ code?: string }} */ err) => err.code === "git_write_forbidden",

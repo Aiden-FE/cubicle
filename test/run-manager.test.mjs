@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { employeeWorkspaceDir } from "../src/host/engine/paths.mjs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -307,6 +308,9 @@ test("换引擎后旧任务在自己的 workspace 跑，不跟着引擎目录漂
   try {
     const group = ctx.store.officeSnapshot().groups[0];
     const oldWorkspace = path.join(ctx.dataDir, "old-task-workspace");
+    await mkdir(oldWorkspace);
+    const chat = ctx.manager.start({ employeeId: ctx.employeeId, text: "先在个人工作区对话" });
+    await ctx.manager.whenQuiet();
     const task = ctx.store.createTask({
       groupId: group.id,
       employeeId: ctx.employeeId,
@@ -320,9 +324,12 @@ test("换引擎后旧任务在自己的 workspace 跑，不跟着引擎目录漂
     ctx.store.setEmployeeEngine({ employeeId: ctx.employeeId, engine: "codex" });
     ctx.store.setEngineEnabled({ engine: "codex", enabled: true, manualOverride: true });
 
-    ctx.manager.start({ employeeId: ctx.employeeId, text: "干活", task: { id: task.id } });
+    const started = ctx.manager.start({ employeeId: ctx.employeeId, text: "干活", task: { id: task.id } });
     await ctx.manager.whenQuiet();
     assert.equal(stub.state.session.workspaceDir, oldWorkspace, "task 行记录的工作区优先于引擎的共享工作区");
+    assert.notEqual(started.session.id, chat.session.id);
+    assert.notEqual(started.session.sessionsDir, chat.session.sessionsDir);
+    assert.equal(stub.state.session.sessionFile, null);
   } finally {
     await ctx.dispose();
   }
@@ -344,6 +351,104 @@ test("BYOK 配置指纹变化会退役缓存 handle，下一轮重新 open", asy
     assert.equal(stub.state.opens, 2, "models.json 变化后不能复用旧引擎会话 handle");
     assert.equal(h.store.latestRunForEmployee(h.employeeId)?.status, "completed");
   } finally {
+    await h.dispose();
+  }
+});
+
+test("employee tool selection refreshes the Pi session and rejects unsupported engines", async () => {
+  const adapter = /** @type {any} */ (makeStub({ events: [AGENT_END] }));
+  adapter.forAll = true;
+  const h = await withManager("employee-tools", { adapter });
+  try {
+    const edit = (/** @type {string[] | null} */ tools) => h.store.updateEmployee({ employeeId: h.employeeId, tools });
+    const run = async () => {
+      h.manager.start({ employeeId: h.employeeId, text: "检查工具" });
+      await h.manager.whenQuiet();
+    };
+    await run();
+    assert.equal(adapter.state.opens, 1);
+    edit(["read", "grep"]);
+    await run();
+    assert.equal(adapter.state.opens, 2);
+    edit(["grep", "read"]);
+    await run();
+    assert.equal(adapter.state.opens, 2, "list order must not reopen the session");
+    edit([]);
+    await run();
+    assert.equal(adapter.state.opens, 3, "an empty list must refresh the session");
+    edit(null);
+    await run();
+    assert.equal(adapter.state.opens, 4, "restoring inheritance must refresh the session");
+
+    edit(["read"]);
+    h.store.setEmployeeEngine({ employeeId: h.employeeId, engine: "codex" });
+    h.store.setEngineEnabled({ engine: "codex", enabled: true, manualOverride: true });
+    await run();
+    assert.equal(adapter.state.opens, 4, "the unsupported configuration must never open an engine session");
+    assert.equal(h.store.latestRunForEmployee(h.employeeId)?.status, "failed");
+    assert.ok(h.emitted.some(({ event }) => event.type === "error" && event.code === "employee_tools_unsupported"));
+  } finally {
+    await h.dispose();
+  }
+});
+
+test("editing employee instructions leaves an active run intact and reloads the next run", async () => {
+  const opened = /** @type {{ instructions: string, file: string | null }[]} */ ([]);
+  const prompts = /** @type {string[]} */ ([]);
+  let retires = 0;
+  let complete = () => {};
+  const adapter = {
+    /** @param {{ instructions: string, session: { sessionFile: string | null }, onEvent: (event: any) => void }} input */
+    async open({ instructions, session, onEvent }) {
+      opened.push({ instructions, file: session.sessionFile });
+      return {
+        /** @param {string} text */
+        async prompt(text) {
+          prompts.push(text);
+          if (text === "first") await new Promise((resolve) => { complete = () => resolve(undefined); });
+          onEvent(AGENT_END);
+        },
+        async abort() { assert.fail("editing instructions must not abort a run"); },
+        retire() { retires += 1; },
+        sessionFile: () => "resume-pointer",
+      };
+    },
+  };
+  const h = await withManager("employee-instructions", { adapter });
+  try {
+    const start = (/** @type {string} */ text) => h.manager.start({ employeeId: h.employeeId, text });
+    const edit = (/** @type {string | null} */ systemPrompt) => h.store.updateEmployee({ employeeId: h.employeeId, systemPrompt });
+    start("first");
+    await new Promise((resolve) => setImmediate(resolve));
+    const original = opened[0].instructions;
+    assert.match(original, /小程/);
+    edit("CUSTOM_PERSONA");
+    assert.equal(h.manager.activeRuns().length, 1);
+    assert.equal(retires, 0);
+    assert.equal(opened.length, 1);
+    complete();
+    await h.manager.whenQuiet();
+
+    start("second");
+    await h.manager.whenQuiet();
+    assert.equal(retires, 1);
+    assert.equal(opened[1].file, "resume-pointer");
+    assert.equal(opened[1].instructions, `${original.split("\n\n")[0]}\n\nCUSTOM_PERSONA`);
+    start("third");
+    await h.manager.whenQuiet();
+    assert.equal(opened.length, 2, "unchanged instructions reuse the same handle");
+
+    edit("");
+    start("fourth");
+    await h.manager.whenQuiet();
+    assert.equal(opened[2].instructions, original.split("\n\n")[0]);
+    edit(null);
+    start("fifth");
+    await h.manager.whenQuiet();
+    assert.equal(opened[3].instructions, original);
+    assert.deepEqual(prompts, ["first", "second", "third", "fourth", "fifth"]);
+  } finally {
+    complete();
     await h.dispose();
   }
 });
@@ -493,7 +598,7 @@ test("a task run folds turn_end usage onto its run row (票 06: 本任务 token 
     const task = ctx.store.createTask({
       groupId: group.id,
       employeeId: ctx.employeeId,
-      workspaceDir: "C:\\nowhere",
+      workspaceDir: employeeWorkspaceDir(ctx.dataDir, ctx.employeeId),
       title: "t",
       goal: "g",
       playbook: "free",
@@ -531,7 +636,7 @@ test("打回后再开工: the same task grows a second task session on the SAME 
     const task = ctx.store.createTask({
       groupId: group.id,
       employeeId: ctx.employeeId,
-      workspaceDir: "C:\\nowhere",
+      workspaceDir: employeeWorkspaceDir(ctx.dataDir, ctx.employeeId),
       title: "t",
       goal: "g",
       playbook: "free",
@@ -567,7 +672,7 @@ test("a task run opens a task session, marks the task running, and hands the run
     const task = ctx.store.createTask({
       groupId: group.id,
       employeeId: ctx.employeeId,
-      workspaceDir: "C:\\nowhere",
+      workspaceDir: employeeWorkspaceDir(ctx.dataDir, ctx.employeeId),
       title: "t",
       goal: "g",
       playbook: "free",
@@ -619,7 +724,7 @@ test("下班落盘：pause 把 run 与 task_session 合上为 paused，任务保
     const task = ctx.store.createTask({
       groupId: group.id,
       employeeId: ctx.employeeId,
-      workspaceDir: "C:\\nowhere",
+      workspaceDir: employeeWorkspaceDir(ctx.dataDir, ctx.employeeId),
       title: "慢活",
       goal: "g",
       playbook: "free",
@@ -679,7 +784,7 @@ test("上班续跑：resume 在同一任务上追加 task_session，不动任务
     const task = ctx.store.createTask({
       groupId: group.id,
       employeeId: ctx.employeeId,
-      workspaceDir: "C:\\nowhere",
+      workspaceDir: employeeWorkspaceDir(ctx.dataDir, ctx.employeeId),
       title: "跨夜慢活",
       goal: "g",
       playbook: "free",
@@ -721,7 +826,7 @@ test("resume 只给「进行中」的任务续跑：待办/待验收误用被拒
     const task = ctx.store.createTask({
       groupId: group.id,
       employeeId: ctx.employeeId,
-      workspaceDir: "C:\\nowhere",
+      workspaceDir: employeeWorkspaceDir(ctx.dataDir, ctx.employeeId),
       title: "t",
       goal: "g",
       playbook: "free",
@@ -747,7 +852,7 @@ test("票 10 崩溃续跑（整环）：强杀遗留 running 行 → 开库自�
     const task = ctx.store.createTask({
       groupId: group.id,
       employeeId: ctx.employeeId,
-      workspaceDir: "C:\\nowhere",
+      workspaceDir: employeeWorkspaceDir(ctx.dataDir, ctx.employeeId),
       title: "崩溃的慢活",
       goal: "g",
       playbook: "free",
@@ -842,7 +947,7 @@ function taskWithBudget(
   return ctx.store.createTask({
     groupId: group.id,
     employeeId: ctx.employeeId,
-    workspaceDir: "C:\\nowhere",
+    workspaceDir: employeeWorkspaceDir(ctx.store.dataDir, ctx.employeeId),
     title: "预算活",
     goal: "g",
     playbook: "free",

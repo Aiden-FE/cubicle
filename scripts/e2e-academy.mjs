@@ -5,13 +5,9 @@
  *
  * Phase "panel" (scripts/e2e-academy-runner.mjs) in a 1280×800 window:
  *  左轨第五入口「学院」可用；开合浮层画布仍满窗、房间与工位坐标不变（照 e2e:08 断法）；
- *  列表全部来自临时 NEO_HOME（fixture 只 role 不 library → 空态可见，不硬编码任何资源）；
- *  装：面板输入本机源目录 → vendored `neo add --domain demo`（依赖 ELECTRON_RUN_AS_NODE
- *  起 bin/neo.js，见 vendor/README.md）→ 回显可读 + 行出现（来源=本机）；
- *  下发：勾角色 → `neo role set` + `neo update` 收敛 → 行的「被引用角色」实时跟上，
- *  store 投影缓存同步（role.list 现值可见）。
- *  空 ~/.neo 空态、远端首次确认、neo 缺失/过老降级都在 node --test 层钉死
- *  （test/academy-panel.test.mjs）—— 见票 ## Answer。
+ *  已有共享技能仍可在临时 NEO_HOME 的角色筛选和详情中查看；
+ *  创建角色 → role.list 当即出现 → 导入本机技能 → 查看正文与来源 → 确认删除；
+ *  确认删除只影响新角色自己的技能，同名共享技能仍可读。
  *
  * Raw evidence: tmp/e2e-academy/panel.json.
  */
@@ -86,9 +82,16 @@ await rm(outDir, { recursive: true, force: true });
 await mkdir(path.join(srcDir, "skills", "hello-academy"), { recursive: true });
 await mkdir(neoHome, { recursive: true });
 
-// ── fixture seed (fixture 行为，不是应用行为；照 e2e-08 种 git 工作区的先例) ──
-// 一个可下发的 Neo 角色（library 留空：空态由面板自己显示，装的动作走 UI）。
+// Seed an existing role and shared skill in the isolated NEO_HOME fixture.
 neo(["create", "e2e-role-a"]);
+neo(["role", "set", "e2e-role-a", "--domains", "demo"]);
+const sharedSkillDir = path.join(neoHome, "library", "demo", "hello-academy");
+await mkdir(sharedSkillDir, { recursive: true });
+await writeFile(
+  path.join(sharedSkillDir, "SKILL.md"),
+  "---\nname: hello-academy\ndescription: Shared fixture skill\n---\n\nhello from the shared skill fixture\n",
+  "utf8",
+);
 await writeFile(
   path.join(srcDir, "skills", "hello-academy", "SKILL.md"),
   "---\nname: hello-academy\ndescription: Academy e2e skill with a secret-free body\n---\n\nhello from the academy fixture\n",
@@ -97,7 +100,7 @@ await writeFile(
 
 const started = Date.now();
 
-console.log("ticket a03 e2e · phase panel（左轨学院入口 / 画布不变 / 空态 / 装→本机 / 下发→被引用角色实时）");
+console.log("ticket a03 e2e · phase panel（学院入口 / 画布不变 / 新建角色 / 导入角色技能 / 同名共享技能保留）");
 const code = await launch({ phase: "panel" });
 const phaseResult = await readJson(path.join(outDir, "panel.json"));
 const phaseOk = code === 0 && printChecks("panel", phaseResult);

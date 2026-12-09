@@ -138,7 +138,20 @@ async function phaseFlow(ctx) {
   await ensureAllDaySchedule(contents);
 
   // ── 招聘（真实向导路径；角色列表来自 ~/.neo 投影）────────────
-  const hireMain = await hireThroughWizard(contents, { roleKey: ROLE_MAIN, employeeName: EMP_MAIN, backFrom2: false, backFrom3: false });
+  const hireMain = await hireThroughWizard(contents, {
+    roleKey: ROLE_MAIN, employeeName: EMP_MAIN, backFrom2: false, backFrom3: false,
+    configure: async () => {
+      const inherited = `[data-resource-key="${SKILL}"] input`;
+      const library = `[data-resource-key="d:demo/${SKILL}"] input`;
+      if (!await waitFor(async () => (await evalIn(contents, `document.querySelector(${JSON.stringify(library)})?.disabled === false`)) === true, { timeoutMs: 4000 })) return false;
+      if (await evalIn(contents, `document.querySelector(${JSON.stringify(inherited)})?.checked === true`)) await click(contents, inherited);
+      await click(contents, library);
+      await click(contents, '[data-testid="hire-prompt-custom"]');
+      await typeInto(contents, '[data-testid="hire-system-prompt"]', "CUBICLE-EMPLOYEE-PROMPT-15");
+      await click(contents, '[data-testid="hire-capabilities-confirm"]');
+      return true;
+    },
+  });
   add("招聘: 主员工（neo 角色 e2e-15-main）录用成功", hireMain.confirmed, `roleCount=${hireMain.roleCount}`);
   const hireCtrl = await hireThroughWizard(contents, { roleKey: ROLE_CTRL, employeeName: EMP_CTRL, backFrom2: false, backFrom3: false });
   add("招聘: 对照员工（neo 角色 e2e-15-ctrl）录用成功", hireCtrl.confirmed, `roleCount=${hireCtrl.roleCount}`);

@@ -3,9 +3,9 @@
  * parked under scripts/ (main stays business-free).
  *
  * Phase "shell" (one continuous office story in one 1280×800 window):
- *   boot → 左轨入口可用（公司切换 / 工单台 / 花名册 / 引擎中心）
+ *   boot → 左轨入口可用（公司切换 / 工单台 / 花名册 / 上下班）
  *   → 招一名程序员（工单 owner）→ 花名册列出 TA（花名/角色/在岗）
- *   → 引擎中心显示 pi + 配置目录 + 票 11 插槽
+ *   → 设置浮层显示 Git 提交身份
  *   → 工单台浮层开合，画布始终满窗（浮层不挤压画布）
  *   → 快活工单跑完点「通过」→ 档案里多一条完成
  *   → 慢活工单跑着：公司切换器显示 A 的活跃数（进行中 1）→ 新建并切到公司 B
@@ -239,7 +239,7 @@ async function phaseShell(ctx) {
     )
   );
   add(
-    "左轨入口 = 公司切换 / 工单台 / 花名册 / 上下班；引擎中心/关于已收进设置",
+    "左轨入口 = 公司切换 / 工单台 / 花名册 / 上下班，右上角可打开设置",
     rail.rail && rail.company && rail.bench && rail.roster && rail.duty && rail.settings && rail.noEngineRail && rail.noAboutRail,
     JSON.stringify(rail),
   );
@@ -544,21 +544,15 @@ async function phaseShell(ctx) {
   await click(contents, '[data-testid="roster-close"]');
   await waitFor(async () => (await evalIn(contents, `document.querySelector('[data-testid="roster-panel"]')`)) === null, { timeoutMs: 2000 });
 
-  // ── 引擎中心（设置 tab）：引擎名 + 配置目录 + 票 11 插槽 ────────
+  // 设置浮层中可以查看内置 Git 的提交身份。
   await click(contents, '[data-testid="settings-open"]');
-  await click(contents, '[data-testid="settings-tab-engine"]');
-  const engineOk = await waitFor(
-    async () =>
-      (await evalIn(contents, `document.querySelector('[data-testid="engine-item"][data-engine="pi"]') !== null`)) === true &&
-      (await evalIn(contents, `document.querySelector('[data-testid="engine-card-slot"]') !== null`)) === true,
-    { timeoutMs: 3000 },
-  );
-  const engineConfigDir = String(await evalIn(contents, `document.querySelector('[data-testid="engine-item"][data-engine="pi"] [data-testid="engine-config-dir"]')?.textContent ?? ''`)).replace(/\\/g, "/");
-  add(
-    "引擎中心：pi 出现 + 配置目录路径（数据目录/engines/pi）+ 票 11 引擎卡插槽",
-    engineOk && engineConfigDir.includes("engines/pi") && engineConfigDir.includes(ctx.dataDir.replace(/\\/g, "/")),
-    engineConfigDir,
-  );
+  await click(contents, '[data-testid="settings-tab-git"]');
+  const gitSettingsOk = await waitFor(async () => Boolean(await evalIn(contents, `(() => {
+    const name = document.querySelector('[data-testid="git-identity-name"]');
+    const email = document.querySelector('[data-testid="git-identity-email"]');
+    return Boolean(name?.value && email?.value && document.querySelector('[data-testid="git-settings"]'));
+  })()`)), { timeoutMs: 3000 });
+  add("设置浮层显示 Git 提交身份，画布尺寸保持不变", gitSettingsOk && (await evalIn(contents, CANVAS_JS)).roomW === baseCanvas.roomW);
   await click(contents, '[data-testid="settings-close"]');
   await waitFor(async () => (await evalIn(contents, `document.querySelector('[data-testid="settings-modal"]')`)) === null, { timeoutMs: 2000 });
 

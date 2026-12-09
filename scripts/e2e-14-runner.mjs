@@ -1,6 +1,5 @@
 /**
- * Ticket 14 acceptance runner: Settings → Model CRUD → hire with DSH →
- * real dsh ACP run → restart and resume the same ACP session.
+ * Ticket 14 acceptance runner: Settings → Model CRUD → hire with pi → run a conversation and work order → resume the conversation after restart.
  */
 import { execFileSync } from "node:child_process";
 import { writeFile } from "node:fs/promises";
@@ -17,8 +16,8 @@ import {
 } from "./e2e-harness.mjs";
 import { enginePaths } from "../src/host/engine/paths.mjs";
 
-const MODEL_ID = "cubicle-dsh-model";
-const EMPLOYEE = "E2E DSH 员工";
+const MODEL_ID = "cubicle-pi-model";
+const EMPLOYEE = "E2E Pi 员工";
 
 const RUN_HISTORY_JS = `window.cubicle.invoke('run.history', { employeeId: Number(document.querySelector('[data-testid="chat-overlay"]')?.dataset.employeeId) })`;
 
@@ -68,8 +67,8 @@ async function phaseSettings(app, ctx, checks) {
   const tabs = await evalIn(contents, `[...document.querySelectorAll('[role="tab"]')].map((el) => el.textContent)`);
   add(
     checks,
-    "设置四个 tab：外观 / 模型 / 引擎中心 / 关于",
-    JSON.stringify(tabs) === JSON.stringify(["外观", "模型", "引擎中心", "关于"]),
+    "设置四个 tab：外观 / 模型 / Git / 关于",
+    JSON.stringify(tabs) === JSON.stringify(["外观", "模型", "Git", "关于"]),
     JSON.stringify(tabs),
   );
   const statusState = await evalIn(contents, `document.querySelector('[data-testid="settings-status"]')?.dataset.state ?? ''`);
@@ -90,12 +89,12 @@ async function phaseSettings(app, ctx, checks) {
   await waitFor(async () => (await evalIn(contents, `document.querySelector('[data-testid="provider-editor"]') !== null`)) === true, {
     timeoutMs: 2000,
   });
-  await typeInto(contents, '[data-testid="provider-form-name"]', "E2E DSH Gateway");
-  await typeInto(contents, '[data-testid="provider-form-url"]', process.env.CUBICLE_E2E_DSH_BASE_URL ?? "http://127.0.0.1:9/v1");
-  await typeInto(contents, '[data-testid="provider-form-key"]', "e2e-dsh-key");
+  await typeInto(contents, '[data-testid="provider-form-name"]', "E2E Pi Gateway");
+  await typeInto(contents, '[data-testid="provider-form-url"]', process.env.CUBICLE_E2E_MODEL_BASE_URL ?? "http://127.0.0.1:9/v1");
+  await typeInto(contents, '[data-testid="provider-form-key"]', "e2e-pi-key");
   await click(contents, '[data-testid="provider-form-save"]');
   const providerSaved = await waitFor(
-    async () => (await evalIn(contents, `document.querySelector('[data-testid="provider-name"]')?.textContent ?? ''`)).includes("E2E DSH"),
+    async () => (await evalIn(contents, `document.querySelector('[data-testid="provider-name"]')?.textContent ?? ''`)).includes("E2E Pi"),
     { timeoutMs: 4000 },
   );
   add(checks, "通过设置表单添加 OpenAI Responses 供应商", providerSaved);
@@ -105,19 +104,34 @@ async function phaseSettings(app, ctx, checks) {
     timeoutMs: 2000,
   });
   await typeInto(contents, '[data-testid="model-form-id"]', MODEL_ID);
-  await typeInto(contents, '[data-testid="model-form-name"]', "E2E DSH Model");
+  await typeInto(contents, '[data-testid="model-form-name"]', "E2E Pi Model");
   await click(contents, '[data-testid="model-form-reasoning"] input');
-  const levelsShown = await waitFor(
-    async () => (await evalIn(contents, `document.querySelectorAll('[data-testid="reasoning-editor"] .reasoning-row').length`)) >= 4,
-    { timeoutMs: 2000 },
-  );
-  add(checks, "推理开关打开后默认 4 行（off/low/medium/high）", levelsShown);
+  const levelRows = '[data-testid="reasoning-editor"] .reasoning-row';
+  const readLevels = () => evalIn(contents, `[...document.querySelectorAll(${JSON.stringify(levelRows)})].map(row => [row.querySelector('select').value, row.querySelector('input').value])`);
+  const initialLevels = await readLevels();
+  const defaultLevels = [["low", "low"], ["high", "high"], ["max", "max"]];
+  add(checks, "推理开关默认 low / high / max", JSON.stringify(initialLevels) === JSON.stringify(defaultLevels), JSON.stringify(initialLevels));
+
+  const lowRow = `${levelRows}:has(select option[value="low"]:checked)`;
+  const editedRow = `${levelRows}:has(select option[value="minimal"]:checked)`;
+  await setSelect(contents, `${lowRow} select`, "minimal");
+  const updated = await evalIn(contents, `document.querySelector(${JSON.stringify(`${editedRow} input`)})?.value`);
+  add(checks, "切换推理档位后自动值跟随档位", updated === "minimal", String(updated));
+  await typeInto(contents, `${editedRow} input`, "custom-effort");
+  await setSelect(contents, `${editedRow} select`, "low");
+  const preserved = await evalIn(contents, `document.querySelector(${JSON.stringify(`${lowRow} input`)})?.value`);
+  add(checks, "切换推理档位时保留手填映射", preserved === "custom-effort", String(preserved));
+  await typeInto(contents, `${lowRow} input`, "low");
   await click(contents, '[data-testid="model-form-save"]');
   const modelSaved = await waitFor(
     async () => (await evalIn(contents, `document.querySelector('[data-testid="model-row"]')?.dataset.model ?? ''`)) === MODEL_ID,
     { timeoutMs: 4000 },
   );
   add(checks, "通过设置表单添加模型（1M/128K/text+image/推理）", modelSaved);
+  await click(contents, `[data-testid="model-row"][data-model="${MODEL_ID}"] [data-testid="model-edit"]`);
+  const savedLevels = await readLevels();
+  add(checks, "重新打开模型时仍保留三个默认档位", JSON.stringify(savedLevels) === JSON.stringify(defaultLevels), JSON.stringify(savedLevels));
+  await click(contents, '[data-testid="model-editor"] .settings-editor-actions .settings-secondary');
 
   const context = await evalIn(
     contents,
@@ -136,12 +150,6 @@ async function phaseSettings(app, ctx, checks) {
   );
   add(checks, "测试连接：最小推理请求成功", tested);
 
-  await click(contents, '[data-testid="settings-tab-engine"]');
-  const dshCard = await waitFor(
-    async () => (await evalIn(contents, `document.querySelector('[data-testid="engine-item"][data-engine="dsh"]') !== null`)) === true,
-    { timeoutMs: 3000 },
-  );
-  add(checks, "引擎中心 tab 列出 pi / codex / dsh", dshCard);
   await click(contents, '[data-testid="settings-tab-about"]');
   const versionShown = await waitFor(
     async () => (await evalIn(contents, `document.querySelector('[data-testid="about-version"]')?.textContent ?? ''`)).length > 0,
@@ -151,25 +159,22 @@ async function phaseSettings(app, ctx, checks) {
   add(checks, "关于 tab 显示版本号", versionShown, version);
   await closeSettings(contents);
 
-  const enabled = await evalIn(contents, `window.cubicle.invoke('engine.enable', { engine: 'dsh', manualOverride: true })`);
-  add(checks, "dsh 带风险启用（本机已装 desktop）", enabled?.engine?.enabled === true, JSON.stringify(enabled?.engine?.enabled));
-
-  // Hire manually so step 3 can choose the DSH engine + model + reasoning.
+  // Step three selects the model and reasoning level.
   await click(contents, '[data-testid="desk"][data-empty="true"]');
   await waitFor(async () => (await evalIn(contents, `document.querySelectorAll('[data-testid="role-option"]').length`)) >= 1, { timeoutMs: 3000 });
   await click(contents, '[data-testid="role-option"][data-role-key="programmer"]');
   await click(contents, '[data-testid="hire-next"]');
   await waitFor(async () => (await evalIn(contents, `document.querySelector('[data-testid="hire-step"]')?.dataset.step`)) === "2", { timeoutMs: 2000 });
+  await waitFor(async () => (await evalIn(contents, `document.querySelector('[data-testid="hire-next"]')?.disabled`)) === false, { timeoutMs: 4000 });
   await click(contents, '[data-testid="hire-next"]');
   await waitFor(async () => (await evalIn(contents, `document.querySelector('[data-testid="hire-step"]')?.dataset.step`)) === "3", { timeoutMs: 2000 });
 
-  await setSelect(contents, '[data-testid="hire-engine"]', "dsh");
   await waitFor(
-    async () => (await evalIn(contents, `document.querySelector('[data-testid="hire-model"]')?.value ?? ''`)) === `e2e-dsh/${MODEL_ID}`,
+    async () => (await evalIn(contents, `document.querySelector('[data-testid="hire-model"]')?.value ?? ''`)) === `e2e-pi-gateway/${MODEL_ID}`,
     { timeoutMs: 3000 },
   ).catch(() => false);
   const modelValue = await evalIn(contents, `document.querySelector('[data-testid="hire-model"]')?.value ?? ''`);
-  add(checks, "招聘第 3 步：引擎选 dsh 后自动选中唯一兼容模型", modelValue.includes(MODEL_ID), modelValue);
+  add(checks, "招聘第 3 步：自动选中唯一兼容模型", modelValue.includes(MODEL_ID), modelValue);
   try {
     await setSelect(contents, '[data-testid="hire-reasoning"]', "low");
   } catch {
@@ -181,22 +186,22 @@ async function phaseSettings(app, ctx, checks) {
     async () => (await evalIn(contents, `document.querySelectorAll('[data-testid="desk"][data-empty="false"]').length`)) === 1,
     { timeoutMs: 5000 },
   );
-  add(checks, "招聘成功，员工快照带 dsh + 模型 + 推理档", hired);
+  add(checks, "招聘成功，员工快照带 pi + 模型 + 推理档", hired);
 
   const snapshot = /** @type {any} */ (await evalIn(contents, "window.cubicle.invoke('office.get')"));
   const programmer = (snapshot?.desks ?? []).map((/** @type {any} */ d) => d.occupant).find((/** @type {any} */ o) => o?.name === EMPLOYEE);
   add(
     checks,
-    "员工快照（v2 顶层钉选）= engine dsh / provider e2e-dsh / model / reasoning",
-    programmer?.roleSnapshot?.engine === "dsh" &&
-      programmer?.roleSnapshot?.provider === "e2e-dsh-gateway" &&
+    "员工快照（v2 顶层钉选）= engine pi / provider e2e-pi-gateway / model / reasoning",
+    programmer?.roleSnapshot?.engine === "pi" &&
+      programmer?.roleSnapshot?.provider === "e2e-pi-gateway" &&
       programmer?.roleSnapshot?.model === MODEL_ID &&
       programmer?.roleSnapshot?.reasoningEffort === "low",
     JSON.stringify(programmer?.roleSnapshot),
   );
 
   const employeeId = Number(programmer?.id ?? 0);
-  const dirs = enginePaths(ctx.dataDir, "dsh", employeeId);
+  const dirs = enginePaths(ctx.dataDir, "pi", employeeId);
   seedGitWorkspace(dirs.workspaceDir, execFileSync);
 
   // Edit the employee through the roster modal: reasoning low → high.
@@ -211,6 +216,9 @@ async function phaseSettings(app, ctx, checks) {
     { timeoutMs: 4000 },
   );
   await setSelect(contents, '[data-testid="employee-edit-reasoning"]', "high");
+  await click(contents, '[data-testid="employee-edit-prompt-custom"]');
+  await typeInto(contents, '[data-testid="employee-edit-system-prompt"]', "CUBICLE-EMPLOYEE-PROMPT-14");
+  await typeInto(contents, '[data-testid="employee-edit-token-budget"]', "42000");
   await click(contents, '[data-testid="employee-edit-save"]');
   await waitFor(async () => (await evalIn(contents, `document.querySelector('[data-testid="employee-edit-modal"]')`)) === null, { timeoutMs: 3000 });
   const edited = /** @type {any} */ (await evalIn(contents, "window.cubicle.invoke('office.get')"));
@@ -221,10 +229,12 @@ async function phaseSettings(app, ctx, checks) {
     editedEmployee?.roleSnapshot?.reasoningEffort === "high",
     JSON.stringify(editedEmployee?.roleSnapshot?.reasoningEffort),
   );
+  add(checks, "花名册「编辑员工」保存自定义系统提示词", editedEmployee?.roleSnapshot?.systemPrompt === "CUBICLE-EMPLOYEE-PROMPT-14");
+  add(checks, "花名册「编辑员工」保存单工单预算", editedEmployee?.roleSnapshot?.cost?.tokenBudgetPerTask === 42000);
   await click(contents, '[data-testid="roster-close"]');
   await waitFor(async () => (await evalIn(contents, `document.querySelector('[data-testid="roster-panel"]')`)) === null, { timeoutMs: 2000 });
 
-  // Chat through the real dsh ACP adapter.
+  // Chat through the embedded pi SDK.
   await click(contents, '[data-testid="desk"][data-empty="false"]');
   await waitFor(async () => (await evalIn(contents, `document.querySelector('[data-testid="chat-input"]') !== null`)) === true, { timeoutMs: 3000 });
   await typeInto(contents, '[data-testid="chat-input"]', "你好，回一句短话。");
@@ -234,14 +244,14 @@ async function phaseSettings(app, ctx, checks) {
     { timeoutMs: 60_000 },
   );
   const history = /** @type {any} */ (await evalIn(contents, RUN_HISTORY_JS));
-  add(checks, "dsh 真实 ACP 运行收尾（agent_end 上屏）", ended);
+  add(checks, "pi 真实 Responses 运行收尾（agent_end 上屏）", ended);
   add(
     checks,
-    "dsh run 落库 completed，engine=dsh",
-    history?.lastRun?.status === "completed" && history?.lastRun?.engine === "dsh",
+    "pi run 落库 completed，engine=pi",
+    history?.lastRun?.status === "completed" && history?.lastRun?.engine === "pi",
     JSON.stringify(history?.lastRun),
   );
-  // One real 工单 through the DSH engine (the acceptance asks for a task,
+  // One real 工单 through embedded pi (the acceptance asks for a task,
   // not only a chat turn). The mock answers the task prompt with text; the
   // host still runs the normal task/session/artifact lifecycle.
   await click(contents, '[data-testid="chat-close"]');
@@ -266,7 +276,7 @@ async function phaseSettings(app, ctx, checks) {
   );
   add(
     checks,
-    "dsh 跑通一张工单并进入「待验收」",
+    "pi 跑通一张工单并进入「待验收」",
     taskId > 0 && Boolean(dispatched?.run) && reviewed,
     `taskId=${taskId} status=${lastStatus}`,
   );
@@ -276,7 +286,7 @@ async function phaseSettings(app, ctx, checks) {
 
 /**
  * Phase 2: same data dir, same employee; one more sentence must resume the
- * same ACP session and complete.
+ * same pi conversation and complete.
  * @param {any} ctx
  * @param {any[]} checks
  */
@@ -297,8 +307,8 @@ async function phaseResume(ctx, checks) {
     { timeoutMs: 60_000 },
   );
   const history = /** @type {any} */ (await evalIn(contents, RUN_HISTORY_JS));
-  add(checks, "dsh 重启后再次运行正常收尾", ended);
-  add(checks, "dsh 重启后 run completed", history?.lastRun?.status === "completed", JSON.stringify(history?.lastRun));
+  add(checks, "pi 重启后再次运行正常收尾", ended);
+  add(checks, "pi 重启后 run completed", history?.lastRun?.status === "completed", JSON.stringify(history?.lastRun));
   return { history };
 }
 

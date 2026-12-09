@@ -1,342 +1,255 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useEffect, useState } from "react";
+import { AcademyModal, KIND_LABELS, errorText, resourceVersionId } from "./AcademyModal.jsx";
 import { useDialog } from "./useDialog.js";
-
-const DOMAIN_TOPIC = "domain.changed";
-
-/**
- * 票 a03 · 学院浮层：本机级资源库（来自 ~/.neo）的列表 / 装 / 下发。
- * 浮层不挤压主画布（硬约束）：position 走 .academy-panel（.rail-drawer 同族），
- * 画布 office-floor 永远 100%。数据只来自 academy.snapshot（投影缓存 +
- * vendored CLI），不硬编码任何资源。neo 不可用时降级只读并给可读提示。
- */
+import "./styles-academy.css";
 
 /**
- * @typedef {object} AcademyRowData
- * @property {string} resourceKey
- * @property {"domain" | "role"} layer
- * @property {string} name
- * @property {string} [domain]
- * @property {string} [role]
- * @property {string[]} domains
- * @property {string | null} hash
- * @property {"local" | "remote" | "written"} kind
- * @property {string | null} source
- * @property {string[]} referencedBy
- * @property {boolean} remoteAck
+ * @typedef {"skill" | "mcp" | "plugin" | "role"} ResourceKind
+ * @typedef {{ kind: ResourceKind, id: string, version: string, sha256: string }} ResourceRef
+ * @typedef {ResourceRef & { key: string, name: string, description: string, url: string,
+ *   pi?: string, compatible: boolean, incompatibility: string | null, installed?: boolean }} ResourceEntry
+ * @typedef {{ key: string, name: string, tagline: string, persona: string,
+ *   tools: string[], resources: ResourceRef[], role?: ResourceRef }} AcademyRole
+ * @typedef {{ key: string, name: string, tagline: string, manifest?: { persona?: string, tools?: string[] } }} RosterRole
+ * @typedef {{ source: string, roles: AcademyRole[], catalogError: string | null,
+ *   installed: ResourceEntry[], resources: ResourceEntry[] }} Snapshot
+ * @typedef {{ ok: boolean, echo: string, snapshot: Snapshot }} InstallResult
+ * @typedef {{ role: AcademyRole }} RoleSaveResult
+ * @typedef {"catalog" | "installed" | "roles"} AcademyView
+ * @typedef {{ kind: "install" | "activate", entry: ResourceEntry } | { kind: "edit", role: AcademyRole | null }} ModalState
  */
 
-/**
- * @typedef {object} AcademySnapshot
- * @property {{ available: boolean, version: string | null, reason: string | null }} probe
- * @property {string} neoHome
- * @property {boolean} readOnly
- * @property {{ name: string, skills: number }[]} domains
- * @property {{ key: string, name: string, domains: string[] }[]} neoRoles
- * @property {AcademyRowData[]} rows
- */
+const VIEWS = /** @type {const} */ ([
+  { id: "catalog", label: "资源目录" },
+  { id: "installed", label: "已安装" },
+  { id: "roles", label: "角色" },
+]);
 
-const KIND_LABEL = /** @type {const} */ ({
-  local: "本机",
-  remote: "远端",
-  written: "手写",
-});
-
-/**
- * @param {{ onClose: () => void }} props
- */
+/** @param {{ onClose: () => void }} props */
 export function AcademyPanel({ onClose }) {
   const dialogRef = useDialog(onClose);
-  const [snap, setSnap] = useState(/** @type {AcademySnapshot | null} */ (null));
-  const [loadError, setLoadError] = useState(/** @type {string | null} */ (null));
-  const [busy, setBusy] = useState(false);
-  const [echo, setEcho] = useState(/** @type {{ kind: "ok" | "fail", text: string } | null} */ (null));
-
-  // 装：源字符串 + 目标（领域/角色）+ 可选技能名单（空 = 全部）。
-  const [source, setSource] = useState("");
-  const [targetKind, setTargetKind] = useState("domain");
-  const [targetName, setTargetName] = useState("");
-  const [skills, setSkills] = useState("");
-
-  // 下发：挑中的领域行 + 勾选的角色；远端来源未确认时挂起一次确认。
-  const [dispatching, setDispatching] = useState(
-    /** @type {{ domain: string, roles: string[], pendingConfirm: boolean } | null} */ (null),
-  );
-
-  const load = useCallback(async () => {
-    try {
-      setSnap(/** @type {AcademySnapshot} */ (await window.cubicle.invoke("academy.snapshot")));
-      setLoadError(null);
-    } catch (err) {
-      setLoadError(/** @type {{ message?: string }} */ (err).message ?? String(err));
-    }
-  }, []);
+  const [snapshot, setSnapshot] = useState(/** @type {Snapshot | null} */ (null));
+  const [roster, setRoster] = useState(/** @type {RosterRole[]} */ ([]));
+  const [loadError, setLoadError] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [retry, setRetry] = useState(0);
+  const [refreshing, setRefreshing] = useState(false);
+  const [view, setView] = useState(/** @type {AcademyView} */ ("catalog"));
+  const [search, setSearch] = useState("");
+  const [kindFilter, setKindFilter] = useState("");
+  const [selection, setSelection] = useState("");
+  const [modal, setModal] = useState(/** @type {ModalState | null} */ (null));
+  const [notice, setNotice] = useState("");
 
   useEffect(() => {
-    void load();
-    const unsubscribe = window.cubicle.subscribe(DOMAIN_TOPIC, () => {
-      // 学院下发会刷投影缓存（role 行跟着变）；任何 domain.changed 都让列表重读，
-      // 「被引用角色」才真正实时。
-      void load();
-    });
-    return unsubscribe;
-  }, [load]);
-
-  const readOnly = snap?.readOnly === true;
-
-  async function doInstall() {
-    setBusy(true);
-    try {
-      const out = /** @type {{ echo: string }} */ (
-        await window.cubicle.invoke(
-          "academy.install",
-          {
-            source,
-            target: targetKind,
-            targetName,
-            ...(skills.trim().length > 0 ? { skills: skills.trim() } : {}),
-          },
-          // 装要走 vendored CLI + 上游 npx（可能联网）：放宽这一发的桥超时。
-          { timeoutMs: 200_000 },
-        )
-      );
-      setEcho({ kind: "ok", text: out.echo.length > 0 ? out.echo : "装好了。" });
-      setSource("");
-      setSkills("");
-    } catch (err) {
-      const e = /** @type {{ code?: string, message?: string }} */ (err);
-      setEcho({ kind: "fail", text: e.message ?? String(err) });
-    } finally {
-      setBusy(false);
-      void load();
-    }
-  }
-
-  /** @param {string} domain @param {string[]} roles @param {boolean} confirmed */
-  async function doDispatch(domain, roles, confirmed) {
-    if (roles.length === 0) {
-      setEcho({ kind: "fail", text: "先勾选至少一个要下发的角色。" });
-      return;
-    }
-    setBusy(true);
-    try {
-      const out = /** @type {{ echo: string }} */ (
-        await window.cubicle.invoke(
-          "academy.dispatch",
-          {
-            domain,
-            roles,
-            ...(confirmed ? { confirmed: true } : {}),
-          },
-          // 下发 = role set + 每角色 update 收敛（可能联网拉源）：放宽这一发。
-          { timeoutMs: 200_000 },
-        )
-      );
-      setEcho({ kind: "ok", text: out.echo.length > 0 ? out.echo : "下发完成。" });
-      setDispatching(null);
-    } catch (err) {
-      const e = /** @type {{ code?: string, message?: string }} */ (err);
-      setEcho({ kind: "fail", text: e.message ?? String(err) });
-      if (e.code === "academy_remote_unconfirmed") {
-        setDispatching((prev) => (prev ? { ...prev, pendingConfirm: true } : prev));
-      }
-    } finally {
-      setBusy(false);
-      void load();
-    }
-  }
-
-  /** @param {string} domain */
-  function openDispatch(domain) {
-    setDispatching({ domain, roles: [], pendingConfirm: false });
-    setEcho(null);
-  }
-
-  /** @param {string} roleKey */
-  function toggleDispatchRole(roleKey) {
-    setDispatching((prev) =>
-      prev
-        ? {
-            ...prev,
-            roles: prev.roles.includes(roleKey) ? prev.roles.filter((k) => k !== roleKey) : [...prev.roles, roleKey],
-          }
-        : prev,
+    let active = true;
+    setLoading(true);
+    Promise.all([window.cubicle.invoke("academy.snapshot"), window.cubicle.invoke("role.list")]).then(
+      ([data, result]) => {
+        if (!active) return;
+        setSnapshot(/** @type {Snapshot} */ (data));
+        setRoster(/** @type {{ roles: RosterRole[] }} */ (result).roles);
+        setLoadError("");
+        setLoading(false);
+      },
+      (error) => {
+        if (!active) return;
+        setLoadError(errorText(error));
+        setLoading(false);
+      },
     );
+    return () => { active = false; };
+  }, [retry]);
+
+  async function refresh() {
+    setRefreshing(true);
+    setNotice("");
+    setLoadError("");
+    try {
+      const data = /** @type {Snapshot} */ (await window.cubicle.invoke("academy.refresh", undefined, { timeoutMs: 45_000 }));
+      setSnapshot(data);
+      if (!data.catalogError) setNotice("资源目录已刷新。");
+    } catch (error) {
+      setLoadError(errorText(error));
+    } finally {
+      setRefreshing(false);
+    }
+  }
+
+  /** @type {Map<string, AcademyRole>} */
+  const rolesByKey = new Map(roster.map(({ key, name, tagline, manifest }) => [key, {
+    key, name, tagline, persona: manifest?.persona ?? "", tools: manifest?.tools ?? [], resources: [],
+  }]));
+  for (const role of snapshot?.roles ?? []) rolesByKey.set(role.key, role);
+  const roles = [...rolesByKey.values()];
+  const entries = (view === "installed" ? snapshot?.installed : snapshot?.resources) ?? [];
+  const query = search.trim().toLowerCase();
+  const rows = entries.filter((entry) => (
+    (!kindFilter || entry.kind === kindFilter) &&
+    (!query || [entry.name, entry.id, entry.version, entry.description].some((text) => text.toLowerCase().includes(query)))
+  ));
+  const selected = rows.find((entry) => resourceVersionId(entry) === selection) ?? rows[0];
+  const locallyInstalled = Boolean(selected && (view === "installed" || selected.installed));
+
+  /** @param {AcademyView} next */
+  function changeView(next) {
+    setView(next);
+    setSearch("");
+    setKindFilter("");
+  }
+
+  /** @param {ModalState} next */
+  function openModal(next) {
+    setNotice("");
+    setModal(next);
+  }
+
+  /** @param {InstallResult} result */
+  function completeInstall(result) {
+    setSnapshot(result.snapshot);
+    setNotice(result.echo.trim() || "资源已安装。");
+    setModal(null);
+  }
+
+  /** @param {AcademyRole} role */
+  function completeRole(role) {
+    setSnapshot((previous) => previous && ({
+      ...previous, roles: [...previous.roles.filter(({ key }) => key !== role.key), role],
+    }));
+    changeView("roles");
+    setNotice(`已保存角色 ${role.name}。`);
+    setModal(null);
   }
 
   return (
-    <aside
-      className="rail-drawer academy-panel"
-      data-testid="academy-panel"
-      ref={dialogRef}
-      role="dialog"
-      aria-modal="true"
-      aria-label="学院"
-      tabIndex={-1}
-    >
-      <header className="task-header">
-        <div className="task-title">学院</div>
-        <button type="button" className="task-close" data-testid="academy-close" onClick={onClose} aria-label="收起学院">
-          ✕
-        </button>
+    <aside className="rail-drawer academy-panel" data-testid="academy-panel" ref={dialogRef}
+      role="dialog" aria-modal="true" aria-labelledby="academy-title" tabIndex={-1}>
+      <header className="academy-header">
+        <button type="button" className="academy-close" data-testid="academy-close" onClick={onClose} aria-label="收起学院">×</button>
+        <div className="academy-heading">
+          <h1 id="academy-title">学院</h1>
+          {view === "roles" ? (
+            <button type="button" className="academy-button primary" data-testid="academy-add-roles" disabled={!snapshot || refreshing}
+              onClick={() => openModal({ kind: "edit", role: null })}>新建角色</button>
+          ) : (
+            <button type="button" className="academy-button primary" data-testid="academy-refresh" disabled={loading || refreshing}
+              onClick={() => void refresh()}>{refreshing ? "正在刷新…" : "刷新目录"}</button>
+          )}
+        </div>
+        <nav className="academy-nav" aria-label="学院资源">
+          {VIEWS.map(({ id, label }) => (
+            <button type="button" className="academy-nav-button" key={id} aria-pressed={view === id}
+              data-testid={`academy-view-${id}`} onClick={() => { changeView(id); setNotice(""); }}>{label}</button>
+          ))}
+        </nav>
       </header>
 
-      {loadError ? (
-        <div className="task-note" data-testid="academy-error">
-          学院加载失败：{loadError}
-          <button type="button" className="task-mini-button" onClick={() => void load()}>重试</button>
+      {loadError && <div className="academy-banner" role="alert" data-testid="academy-error">
+        学院请求失败：{loadError}{" "}
+        <button type="button" className="academy-button" disabled={loading || refreshing}
+          onClick={() => snapshot ? void refresh() : setRetry((value) => value + 1)}>重试</button>
+      </div>}
+      {snapshot?.catalogError && view === "catalog" && (
+        <div className="academy-banner" role="status" data-testid="academy-catalog-error">
+          无法更新官方目录。已安装的版本仍可使用。{`\n${snapshot.catalogError}`}
         </div>
-      ) : null}
+      )}
+      {notice && <div className="academy-banner success" role="status" data-testid="academy-echo">{notice}</div>}
+      {!snapshot && loading && <p className="academy-placeholder" role="status">正在加载学院…</p>}
 
-      {snap?.readOnly ? (
-        <div className="academy-degraded" data-testid="academy-degraded">
-          neo 不可用，学院已降级为只读：{snap.probe.reason}
-        </div>
-      ) : null}
-
-      {!readOnly ? (
-        <section className="academy-install" aria-label="装">
-          <div className="academy-section-title">装（neo add）</div>
-          <input
-            className="academy-input academy-source"
-            data-testid="academy-source"
-            placeholder="源：本机目录绝对路径 / git 仓库…"
-            value={source}
-            onChange={(e) => setSource(e.target.value)}
-          />
-          <div className="academy-install-row">
-            <select
-              className="academy-input"
-              data-testid="academy-target-kind"
-              value={targetKind}
-              onChange={(e) => setTargetKind(e.target.value)}
-            >
-              <option value="domain">装进领域</option>
-              <option value="role">装进角色</option>
-            </select>
-            <input
-              className="academy-input"
-              data-testid="academy-target-name"
-              placeholder="名字（小写字母/数字/连字符）"
-              value={targetName}
-              onChange={(e) => setTargetName(e.target.value)}
-            />
-            <input
-              className="academy-input"
-              data-testid="academy-skills"
-              placeholder="技能（留空 = 全部）"
-              value={skills}
-              onChange={(e) => setSkills(e.target.value)}
-            />
-            <button
-              type="button"
-              className="task-mini-button"
-              data-testid="academy-install"
-              disabled={busy || source.trim().length === 0 || targetName.trim().length === 0}
-              onClick={() => void doInstall()}
-            >
-              装
-            </button>
-          </div>
+      {snapshot && view === "roles" && (
+        <section className="academy-directory" aria-label="角色列表">
+          {roles.length ? (
+            <ul>
+              {roles.map((role) => (
+                <li key={role.key} data-testid="academy-role-entry" data-name={role.key}>
+                  <div>
+                    <h2>{role.name}</h2>
+                    {role.tagline && <p>{role.tagline}</p>}
+                    <p>{role.resources.length} 项已分配资源{role.role ? ` · 模板 ${role.role.id} ${role.role.version}` : ""}</p>
+                  </div>
+                  <button type="button" className="academy-button" data-testid="academy-role-edit" disabled={refreshing}
+                    onClick={() => openModal({ kind: "edit", role })}>编辑角色</button>
+                </li>
+              ))}
+            </ul>
+          ) : <p className="academy-placeholder">新建角色，或使用已安装的角色模板。</p>}
         </section>
-      ) : null}
+      )}
 
-      {echo ? (
-        <div className={`academy-echo academy-echo-${echo.kind}`} data-testid="academy-echo" data-kind={echo.kind}>
-          <pre>{echo.text}</pre>
+      {snapshot && view !== "roles" && !entries.length && (
+        <div className="academy-placeholder" data-testid="academy-empty">
+          <h2>{view === "catalog" ? "目录暂无资源" : "尚未安装资源"}</h2>
+          <p>{view === "catalog" ? "刷新目录以查看 Cubicle 发布的资源。" : "在资源目录中选择版本并安装。"}</p>
         </div>
-      ) : null}
-
-      {snap && snap.rows.length === 0 ? (
-        <div className="task-empty" data-testid="academy-empty">
-          学院是空的：~/.neo 里还没有资源。{readOnly ? "（neo 恢复后可装/下发）" : "在上方「装」一个试试。"}
-          <div className="academy-home">{snap.neoHome}</div>
-        </div>
-      ) : null}
-
-      {snap && snap.rows.length > 0 ? (
-        <div className="academy-table" role="table">
-          <div className="academy-row academy-row-head" role="row">
-            <span>名称</span>
-            <span>领域</span>
-            <span>来源</span>
-            <span>哈希</span>
-            <span>被引用角色</span>
-            <span></span>
-          </div>
-          {snap.rows.map((row) => (
-            <div
-              className="academy-row"
-              role="row"
-              key={row.resourceKey}
-              data-testid="academy-row"
-              data-resource-key={row.resourceKey}
-              data-layer={row.layer}
-              data-kind={row.kind}
-            >
-              <span data-testid="academy-row-name" title={row.role ? `角色层：${row.role}` : ""}>{row.name}</span>
-              <span data-testid="academy-row-domain">{row.layer === "domain" ? row.domain : (row.domains.join(", ") || "—")}</span>
-              <span data-testid="academy-row-kind" title={row.source ?? ""}>{KIND_LABEL[row.kind]}</span>
-              <span data-testid="academy-row-hash" title={row.hash ?? ""}>{row.hash ? row.hash.slice(0, 8) : "—"}</span>
-              <span data-testid="academy-row-ref">{row.referencedBy.length > 0 ? row.referencedBy.join(", ") : "—"}</span>
-              <span>
-                {row.layer === "domain" && !readOnly ? (
-                  <button
-                    type="button"
-                    className="task-mini-button"
-                    data-testid="academy-dispatch"
-                    data-domain={row.domain}
-                    disabled={busy}
-                    onClick={() => openDispatch(/** @type {string} */ (row.domain))}
-                  >
-                    下发
-                  </button>
-                ) : null}
-              </span>
+      )}
+      {snapshot && view !== "roles" && entries.length > 0 && (
+        <div className="academy-workspace">
+          <section className="academy-index" aria-label={view === "catalog" ? "目录版本" : "已安装版本"}>
+            <div className="academy-filters">
+              <input type="search" className="academy-input" aria-label="搜索资源" placeholder="搜索资源" value={search}
+                onChange={(event) => setSearch(event.target.value)} />
+              <div className="academy-filter-line">
+                <select className="academy-input" aria-label="按资源类型筛选" value={kindFilter}
+                  onChange={(event) => setKindFilter(event.target.value)}>
+                  <option value="">所有类型</option>
+                  {Object.entries(KIND_LABELS).map(([kind, label]) => <option key={kind} value={kind}>{label}</option>)}
+                </select>
+                <span role="status">{rows.length} 个版本</span>
+              </div>
             </div>
-          ))}
-        </div>
-      ) : null}
+            <ul className="academy-list">
+              {rows.map((entry) => {
+                const id = resourceVersionId(entry);
+                return (
+                  <li key={id}>
+                    <button type="button" className="academy-row" data-testid="academy-row" data-resource-key={entry.key}
+                      data-kind={entry.kind} aria-pressed={selected === entry} onClick={() => setSelection(id)}>
+                      <span className="academy-row-name" data-testid="academy-row-name">{entry.name}</span>
+                      <span className="academy-row-meta">{KIND_LABELS[entry.kind]} · {entry.version}</span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+            {!rows.length && <p className="academy-no-results">试试其他关键词或资源类型。</p>}
+          </section>
 
-      {dispatching ? (
-        <section className="academy-dispatch" aria-label="下发">
-          <div className="academy-section-title">把领域「{dispatching.domain}」下发给角色（neo role set → update 收敛）</div>
-          {snap?.neoRoles.length === 0 ? <div className="task-empty">~/.neo 里还没有可下发的角色。</div> : null}
-          {(snap?.neoRoles ?? []).map((role) => (
-            <label className="academy-role-pick" key={role.key}>
-              <input
-                type="checkbox"
-                data-testid="academy-role-pick"
-                data-role={role.key}
-                checked={dispatching.roles.includes(role.key)}
-                onChange={() => toggleDispatchRole(role.key)}
-              />
-              {role.name}
-              {role.domains.includes(dispatching.domain) ? <em>（已声明）</em> : null}
-            </label>
-          ))}
-          {dispatching.pendingConfirm ? (
-            <div className="academy-confirm" data-testid="academy-confirm-note">
-              这个领域里有远端来源的资源：第一次下发需要你确认一次（之后不再打扰）。
-            </div>
-          ) : null}
-          <div className="academy-install-row">
-            <button
-              type="button"
-              className="task-mini-button"
-              data-testid={dispatching.pendingConfirm ? "academy-confirm" : "academy-dispatch-confirm"}
-              disabled={busy}
-              onClick={() =>
-                void doDispatch(dispatching.domain, dispatching.roles, dispatching.pendingConfirm)
-              }
-            >
-              {dispatching.pendingConfirm ? "确认远端来源并下发" : "下发"}
-            </button>
-            <button type="button" className="task-mini-button" data-testid="academy-dispatch-cancel" onClick={() => setDispatching(null)}>
-              取消
-            </button>
-          </div>
-        </section>
-      ) : null}
+          {selected ? (
+            <section className="academy-detail" aria-label="资源详情" data-testid="academy-detail">
+              <div className="academy-detail-head">
+                <h2>{selected.name}</h2>
+                {selected.description && <p className="academy-description">{selected.description}</p>}
+              </div>
+              <dl className="academy-metadata">
+                <div><dt>类型</dt><dd>{KIND_LABELS[selected.kind]}</dd></div>
+                <div><dt>版本</dt><dd><code>{selected.version}</code>{locallyInstalled && " · 已安装"}</dd></div>
+                <div><dt>SHA-256</dt><dd><code title={selected.sha256}>{selected.sha256.slice(0, 12)}</code></dd></div>
+                {selected.pi && <div><dt>兼容 pi</dt><dd><code>{selected.pi}</code></dd></div>}
+                <div className="academy-source-meta"><dt>来源</dt><dd>{selected.url}</dd></div>
+              </dl>
+              {!selected.compatible && <p className="academy-banner academy-detail-warning" role="status">
+                {selected.incompatibility ?? "此版本与内置 pi 不兼容。"}
+              </p>}
+              <div className="academy-actions">
+                {!locallyInstalled ? (
+                  <button type="button" className="academy-button primary" data-testid="academy-install-open"
+                    disabled={!selected.compatible || refreshing} onClick={() => openModal({ kind: "install", entry: selected })}>安装此版本</button>
+                ) : selected.kind === "role" ? (
+                  <button type="button" className="academy-button primary" data-testid="academy-role-activate"
+                    disabled={!selected.compatible || refreshing} onClick={() => openModal({ kind: "activate", entry: selected })}>启用角色模板</button>
+                ) : (
+                  <button type="button" className="academy-button" onClick={() => changeView("roles")}>管理角色资源</button>
+                )}
+              </div>
+            </section>
+          ) : <div className="academy-placeholder compact">没有与当前筛选匹配的版本。</div>}
+        </div>
+      )}
+
+      {snapshot && <footer className="academy-footer"><span>官方清单</span><code>{snapshot.source}</code></footer>}
+      {modal && snapshot && <AcademyModal state={modal} roles={roles} installed={snapshot.installed}
+        onClose={() => setModal(null)} onInstall={completeInstall} onRoleSave={completeRole} />}
     </aside>
   );
 }

@@ -10,6 +10,7 @@
 const { contextBridge, ipcRenderer } = require("electron");
 
 const INVOKE_TIMEOUT_MS = 8000;
+const WORKTREE_RELEASE_TIMEOUT_MS = 60_000;
 
 /** @type {Map<string, { resolve: (v: unknown) => void, reject: (e: { code: string, message: string }) => void, timer: NodeJS.Timeout }>} */
 const pending = new Map();
@@ -50,7 +51,12 @@ contextBridge.exposeInMainWorld("cubicle", {
    * @returns {Promise<unknown>}
    */
   invoke(method, payload, options) {
-    const timeoutMs = typeof options?.timeoutMs === "number" && options.timeoutMs > 0 ? options.timeoutMs : INVOKE_TIMEOUT_MS;
+    // Worktree release checks the checkout, branch and common Git directory
+    // before removing it. Individual Git commands each have their own limit.
+    const defaultTimeout = method === "task.accept" || method === "task.releaseWorktree"
+      ? WORKTREE_RELEASE_TIMEOUT_MS
+      : INVOKE_TIMEOUT_MS;
+    const timeoutMs = typeof options?.timeoutMs === "number" && options.timeoutMs > 0 ? options.timeoutMs : defaultTimeout;
     return new Promise((resolve, reject) => {
       seq += 1;
       const id = `r${seq}-${Date.now().toString(36)}`;
@@ -109,13 +115,19 @@ contextBridge.exposeInMainWorld("cubicle", {
     return ipcRenderer.invoke("cubicle:open-workspace", employeeId);
   },
 
-  /**
-   * Open an engine's BYOK config directory. Main derives the path from dataDir
-   * and the engine name; the renderer never supplies a path.
-   * @param {string} engine
-   * @returns {Promise<string>}
-   */
-  openEngineDir(engine) {
-    return ipcRenderer.invoke("cubicle:open-engine-dir", engine);
+  /** @returns {Promise<string | null>} */
+  pickWorkspaceFolder() {
+    return ipcRenderer.invoke("cubicle:pick-workspace-folder");
   },
+
+  /** @param {string} workspaceRoot @returns {Promise<{initialized: boolean, error?: string}>} */
+  confirmInitializeWorkspace(workspaceRoot) {
+    return ipcRenderer.invoke("cubicle:confirm-initialize-workspace", workspaceRoot);
+  },
+
+  /** @param {number} groupId @returns {Promise<string>} */
+  openProjectGroupWorkspace(groupId) {
+    return ipcRenderer.invoke("cubicle:open-project-group-workspace", groupId);
+  },
+
 });

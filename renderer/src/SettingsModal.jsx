@@ -1,6 +1,5 @@
 import React, { useEffect, useState } from "react";
 import { AboutPanel } from "./AboutPanel.jsx";
-import { EngineCenterPanel } from "./EngineCenterPanel.jsx";
 import { ModelsPanel } from "./ModelsPanel.jsx";
 import { useDialog } from "./useDialog.js";
 
@@ -8,14 +7,13 @@ const SETTINGS_TAB_KEY = "cubicle.settingsTab";
 const TABS = [
   { key: "appearance", label: "外观" },
   { key: "models", label: "模型" },
-  { key: "engine", label: "引擎中心" },
+  { key: "git", label: "Git" },
   { key: "about", label: "关于" },
 ];
 
 /**
  * Unified Settings (ticket 14): one centered modal behind the top-right gear.
- * Appearance, the engine-agnostic model library, engine admission/probe and
- * About all live here; the office canvas stays untouched.
+ * Appearance, model connections, and About share this modal.
  *
  * @param {{
  *   viewPrefs: { plate: boolean },
@@ -113,12 +111,76 @@ export function SettingsModal({ viewPrefs, setViewPref, status, onClose }) {
               </div>
             ) : null}
             {tab === "models" ? <ModelsPanel /> : null}
-            {tab === "engine" ? <EngineCenterPanel embedded /> : null}
+            {tab === "git" ? <GitSettingsPanel /> : null}
             {tab === "about" ? <AboutPanel embedded /> : null}
           </section>
         </div>
       </div>
     </div>
+  );
+}
+
+function GitSettingsPanel() {
+  const [name, setName] = useState("");
+  const [email, setEmail] = useState("");
+  const [pending, setPending] = useState(true);
+  const [message, setMessage] = useState("");
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    window.cubicle.invoke("settings.gitIdentity.get").then((payload) => {
+      if (!active) return;
+      const { identity } = /** @type {{ identity: { name: string, email: string } }} */ (payload);
+      setName(identity.name);
+      setEmail(identity.email);
+    }).catch((error) => {
+      if (!active) return;
+      setFailed(true);
+      setMessage(error?.message ?? "读取 Git 身份失败。");
+    }).finally(() => {
+      if (active) setPending(false);
+    });
+    return () => { active = false; };
+  }, []);
+
+  /** @param {React.FormEvent<HTMLFormElement>} event */
+  async function save(event) {
+    event.preventDefault();
+    setPending(true);
+    setMessage("");
+    try {
+      const payload = await window.cubicle.invoke("settings.gitIdentity.set", { name, email });
+      const { identity } = /** @type {{ identity: { name: string, email: string } }} */ (payload);
+      setName(identity.name);
+      setEmail(identity.email);
+      setFailed(false);
+      setMessage("已保存 Git 身份。");
+    } catch (error) {
+      setFailed(true);
+      setMessage(/** @type {{message?: string}} */ (error)?.message ?? "保存 Git 身份失败。");
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return (
+    <form className="personnel-stack" data-testid="git-settings" onSubmit={(event) => void save(event)}>
+      <div className="settings-section-head">
+        <div>
+          <div className="settings-section-title">Git 提交身份</div>
+          <div className="settings-section-hint">项目已配置完整的姓名和邮箱时优先使用项目身份，其余提交使用这里的设置。</div>
+        </div>
+      </div>
+      <label className="personnel-field">姓名
+        <input data-testid="git-identity-name" value={name} required disabled={pending} onChange={(event) => setName(event.target.value)} />
+      </label>
+      <label className="personnel-field">邮箱
+        <input data-testid="git-identity-email" value={email} required disabled={pending} onChange={(event) => setEmail(event.target.value)} />
+      </label>
+      <button type="submit" className="personnel-button personnel-primary" data-testid="git-identity-save" disabled={pending || !name.trim() || !email.trim()}>保存</button>
+      {message ? <p role={failed ? "alert" : "status"}>{message}</p> : null}
+    </form>
   );
 }
 

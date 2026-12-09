@@ -142,10 +142,10 @@ async function readBody(req) {
 }
 
 /**
- * @param {{ chunkPauseMs?: number }} [options]
+ * @param {{ chunkPauseMs?: number, reply?: (messages: any[]) => {frames: ReplyFrame[]} }} [options]
  * @returns {Promise<MockModelServer05>}
  */
-export async function startMockModelServer05({ chunkPauseMs = 10 } = {}) {
+export async function startMockModelServer05({ chunkPauseMs = 10, reply } = {}) {
   /** @type {MockModelServer05["requests"]} */
   const requests = [];
   let completionSeq = 0;
@@ -169,7 +169,7 @@ export async function startMockModelServer05({ chunkPauseMs = 10 } = {}) {
     /** @type {any[]} */
     const messages = Array.isArray(body.messages) ? body.messages : [];
     const toolResults = messages.filter((message) => message?.role === "tool").length;
-    const { frames } = planReply(messages, { chunkPauseMs });
+    const { frames } = reply ? reply(messages) : planReply(messages, { chunkPauseMs });
     completionSeq += 1;
     const completionId = `chatcmpl-e2e-05-${completionSeq}`;
     requests.push({

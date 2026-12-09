@@ -27,7 +27,7 @@ import { setTimeout as sleepFrames } from "node:timers/promises";
  * @typedef {object} CodexMockServer
  * @property {string} baseUrl
  * @property {() => Promise<void>} close
- * @property {Array<{ messageCount: number, hasFunctionOutput: boolean, userPreview: string }>} requests
+ * @property {Array<{ messageCount: number, hasFunctionOutput: boolean, userPreview: string, systemText: string }>} requests
  */
 
 const MODEL_ID = "cubicle-e2e-model";
@@ -183,6 +183,10 @@ export async function startCodexResponsesMock({ planner = planReply } = {}) {
       messageCount: items.length,
       hasFunctionOutput: hasFunctionOutput(body),
       userPreview: latestUserText(body).slice(0, 24),
+      systemText: [
+        typeof body.instructions === "string" ? body.instructions : "",
+        ...items.filter((/** @type {any} */ item) => item.role === "system" || item.role === "developer").map((/** @type {any} */ item) => JSON.stringify(item.content)),
+      ].join("\n"),
     });
 
     res.writeHead(200, {

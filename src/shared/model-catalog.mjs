@@ -23,8 +23,8 @@ export const REASONING_LEVELS = /** @type {const} */ ([
   "max",
 ]);
 
-/** The four rows the reasoning switch starts with (Q24 B). */
-export const INITIAL_REASONING_LEVELS = ["off", "low", "medium", "high"];
+/** The reasoning tiers initially offered when a model enables reasoning. */
+export const INITIAL_REASONING_LEVELS = /** @type {const} */ (["low", "high", "max"]);
 
 /** Which wire protocols each engine can consume. */
 export const ENGINE_PROTOCOLS = /** @type {Record<string, readonly ModelProtocol[]>} */ ({
@@ -53,14 +53,9 @@ export function engineSupportsProtocol(engine, protocol) {
   return protocolsForEngine(engine).includes(/** @type {ModelProtocol} */ (protocol));
 }
 
-/** The default reasoning map: off + the three common levels. */
+/** Default provider values match the initial tier names. */
 export function defaultReasoningLevels() {
-  return {
-    off: null,
-    low: "low",
-    medium: "medium",
-    high: "high",
-  };
+  return Object.fromEntries(INITIAL_REASONING_LEVELS.map((level) => [level, level]));
 }
 
 /** @param {unknown} level */

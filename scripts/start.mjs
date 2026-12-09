@@ -37,7 +37,7 @@ delete env.ELECTRON_RUN_AS_NODE;
 // Default the data dir into the repo (git-ignored); set CUBICLE_DATA_DIR to
 // a real path (e.g. %APPDATA%\cubicle) to override.
 if (!env.CUBICLE_DATA_DIR) {
-  env.CUBICLE_DATA_DIR = path.join(root, "tmp", "dev-data");
+  env.CUBICLE_DATA_DIR = path.join(root, "tmp", "dev-data-embedded");
   console.log(`data dir: ${env.CUBICLE_DATA_DIR} (set CUBICLE_DATA_DIR to override)`);
 }
 

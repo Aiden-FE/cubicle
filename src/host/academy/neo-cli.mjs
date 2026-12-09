@@ -33,6 +33,7 @@ import { appError } from "../../shared/apperror.mjs";
  *   envRefs = server → 配置键 → 变量名（`env:VAR` 引用清单，**不含值**；值由 Cubicle 在引擎启动时注入）
  * @property {{ file: string | null, providers: number, default: string | null, owner: "neo" | "host", reason?: string }} model
  *   `--agent-models` 下 file=null / owner="host"：模型唯一来源是 Cubicle 模型库，导出件一律忽略
+ * @property {{ file: string | null, written: boolean }} [instruction] Optional instruction export metadata.
  * @property {boolean} authExcluded  `--no-auth` 下恒 true：导出面没有凭据副本
  * @property {string} hash      sha256 over the normalized resource set (timestamp/outDir-free)
  */

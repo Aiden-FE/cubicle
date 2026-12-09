@@ -471,6 +471,7 @@ function saveViewPrefs(prefs) {
  * @property {string} model
  * @property {string} [provider]
  * @property {string} [reasoningEffort]
+ * @property {string[]} [tools]
  * @property {{ tokenBudgetPerTask: number }} cost
  *
  * @typedef {object} DeskOccupantData
@@ -496,7 +497,7 @@ function saveViewPrefs(prefs) {
  * @typedef {object} OfficeSnapshotData
  * @property {{ id: number, name: string, createdAt: string }[]} companies
  * @property {number} activeCompanyId
- * @property {{ id: number, companyId: number, name: string }[]} groups
+ * @property {{ id: number, companyId: number, name: string, workspaceRoot: string | null }[]} groups
  * @property {number | null} activeGroupId
  * @property {DeskData[]} desks
  * @property {Record<string, { running: number, review: number }>} taskCounts 票 08: 每公司活跃数（进行中/待验收）

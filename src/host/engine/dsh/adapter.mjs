@@ -20,13 +20,14 @@
  * inside that employee's server.
  */
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import readline from "node:readline";
 
 import { appError } from "../../../shared/apperror.mjs";
 import { readAcademyMcpDocSync, resolveMcpEnv, toAcpMcpServers } from "../../academy/neo-mcp.mjs";
 import { readModelLibrary, ensureDshProfile, resolveModelForManifest } from "../../models/library.mjs";
+import { employeeInstructions } from "../instructions.mjs";
 
 /**
  * @param {string} dataDir
@@ -56,11 +57,12 @@ function defaultDesktopPaths(dataDir) {
  * @property {Map<string, AcpSessionState>} sessions
  * @property {Map<string, any>} configOptions
  * @property {string} serverFingerprint
+ * @property {string} instructions
  * @property {readline.Interface | null} lines
  *
- * @param {{ dataDir: string, dshExe?: string, dshEntry?: string }} options
+ * @param {{ dataDir: string, dshExe?: string, dshEntry?: string, spawnProcess?: typeof spawn }} options
  */
-export function createDshAdapter({ dataDir, dshExe, dshEntry }) {
+export function createDshAdapter({ dataDir, dshExe, dshEntry, spawnProcess = spawn }) {
   const paths = defaultDesktopPaths(dataDir);
   const exe = dshExe || paths.exe;
   const entry = dshEntry || paths.entry;
@@ -233,7 +235,14 @@ export function createDshAdapter({ dataDir, dshExe, dshEntry }) {
       const library = readModelLibrary(dataDir);
       const profile = ensureDshProfile(dataDir, library, srv.employeeId);
       if (!profile) throw appError("engine_not_configured", "dsh 还没有可用模型：去「设置 → 模型」添加供应商和模型。");
-      mkdirSync(profile.profile, { recursive: true });
+      const promptPlugin = "employee-instructions.mjs";
+      copyFileSync(new URL(`./${promptPlugin}`, import.meta.url), path.join(profile.profile, promptPlugin));
+      const patchPath = path.join(profile.profile, "cordis.patch.yml");
+      const patch = readFileSync(patchPath, "utf8");
+      // Add a literal system-prompt section. The ACP profile retains its own
+      // personaPrefix, engine identity, and registered runtime policy sections.
+      const text = JSON.stringify(srv.instructions);
+      writeFileSync(patchPath, `${patch}- insert:\n    - id: cubicle-employee-instructions\n      name: ./${promptPlugin}\n      config:\n        text: ${text}\n`, "utf8");
       // 票 a02: mask the machine's shared agents root (~/.agents/skills —
       // 串味) behind a per-employee empty dir; the only skills dsh can see are
       // the academy-linked ones under <DSH_HOME>/skills.
@@ -249,7 +258,7 @@ export function createDshAdapter({ dataDir, dshExe, dshEntry }) {
         ...profile.env,
       };
       delete env.ELECTRON_NO_ASAR;
-      const proc = spawn(exe, ["--expose-internals", entry, "--profile", "acp"], {
+      const proc = spawnProcess(exe, ["--expose-internals", entry, "--profile", "acp"], {
         cwd: profile.profile,
         env,
         stdio: ["pipe", "pipe", "pipe"],
@@ -295,10 +304,17 @@ export function createDshAdapter({ dataDir, dshExe, dshEntry }) {
   /**
    * @param {number} employeeId
    * @param {string} home the employee's engine agent dir = DSH_HOME
+   * @param {string} instructions
    * @returns {Promise<DshServer>}
    */
-  async function ensureServerCurrent(employeeId, home) {
+  async function ensureServerCurrent(employeeId, home, instructions) {
     let srv = servers.get(employeeId);
+    if (srv && (instructions !== srv.instructions || (srv.child && libraryFingerprint() !== srv.serverFingerprint))) {
+      // The ACP process loads its profile once. Restart with the new prompt
+      // or provider catalog, then resume the persisted conversation on disk.
+      stopServer(srv);
+      srv = undefined;
+    }
     if (!srv) {
       srv = {
         employeeId,
@@ -310,14 +326,10 @@ export function createDshAdapter({ dataDir, dshExe, dshEntry }) {
         sessions: new Map(),
         configOptions: new Map(),
         serverFingerprint: "",
+        instructions,
         lines: null,
       };
       servers.set(employeeId, srv);
-    }
-    if (srv.child && libraryFingerprint() !== srv.serverFingerprint) {
-      // Model-library changed: this employee's ACP process still holds the old
-      // provider catalog. Restart it; persistent sessions survive on disk.
-      stopServer(srv);
     }
     await startServer(srv);
     return srv;
@@ -382,15 +394,15 @@ export function createDshAdapter({ dataDir, dshExe, dshEntry }) {
   }
 
   /**
-   * @param {{ employee: any, session: import("../../store.mjs").EmployeeSessionRow, onEvent: (event: any) => void }} input
-   * @returns {Promise<{ prompt(text: string): Promise<void>, abort(): Promise<void>, sessionFile(): string | null }>}
+   * @param {{ employee: any, session: import("../../store.mjs").EmployeeSessionRow, instructions?: string, onEvent: (event: any) => void }} input
+   * @returns {Promise<{ prompt(text: string): Promise<void>, abort(): Promise<void>, retire(): void, sessionFile(): string | null }>}
    */
-  async function open({ employee, session, onEvent }) {
+  async function open({ employee, session, instructions = employeeInstructions(employee), onEvent }) {
     const library = readModelLibrary(dataDir);
     // 票 a01: model choice is pinned on the snapshot itself (v1 kept it under manifest).
     const pins = /** @type {Record<string, unknown>} */ (employee?.roleSnapshot ?? {});
     const resolved = resolveModelForManifest(library, "dsh", pins);
-    const srv = await ensureServerCurrent(session.employeeId, session.agentDir);
+    const srv = await ensureServerCurrent(session.employeeId, session.agentDir, instructions);
     const mcpServers = acpMcpServersFor(session.agentDir);
 
     const previous = typeof session.sessionFile === "string" && session.sessionFile.startsWith("acp:")
@@ -469,6 +481,11 @@ export function createDshAdapter({ dataDir, dshExe, dshEntry }) {
           onEvent({ type: "turn_end", status: "failed" });
           onEvent({ type: "agent_end", status: "failed" });
         }
+      },
+      retire() {
+        if (servers.get(session.employeeId) !== srv) return;
+        servers.delete(session.employeeId);
+        stopServer(srv);
       },
       sessionFile() {
         return `acp:${acpSessionId}`;

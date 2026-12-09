@@ -81,7 +81,7 @@ const started = Date.now();
 console.log("ticket 02 e2e · phase defaults (production data-dir resolution)");
 const defaultsCode = await launch({ probeFile: path.join(outDir, "defaults.json") });
 const defaults = await readJson(path.join(outDir, "defaults.json"));
-const expectedDefault = path.join(os.homedir(), "AppData", "Roaming", "cubicle");
+const expectedDefault = path.join(os.homedir(), "AppData", "Roaming", "cubicle-embedded");
 const defaultsOk = defaultsCode === 0 && defaults?.userData === expectedDefault;
 console.log(`  ${defaultsOk ? "ok  " : "FAIL"}  默认数据目录解析 → ${defaults?.userData ?? "(无)"}`);
 

@@ -12,9 +12,7 @@
 
 ## 发一次版
 
-发布前置还包括 **vendored neo CLI**：`vendor/neo/bin/neo.js` 只准钉 neo 的**已发布
-release tag**（npm `@compass-aiden/neo` 同步发布；见 `vendor/README.md` 的重钉配方与
-sha256 登记）。钉 main 桥接只允许出现在发版前窗口，且必须在 vendor README 记作废条件。
+发布任务使用锁定的 Electron 和 pi SDK。打包钩子按平台获取 Git 发行物，校验 SHA-256 后将其放到 `resources/git`，同时保留上游许可证和对应源码入口。学院资源从本仓库主分支的 [资源清单](../academy/catalog.json) 发布，资源包版本和哈希的规则见 [学院资源格式](../academy/README.md)。
 
 ```bash
 # 1) 改版本（单独提交）
@@ -39,27 +37,24 @@ git push origin v0.1.1
 4. **release**：GitHub Release，notes = 自上个 tag 的提交列表；资产 = 两个 zip。
    源码 tar.gz/zip GitHub 自动生成（Source code）。
 
-**GUI e2e（`e2e:NN`）不在 CI**：要真实 Electron 会话与本机引擎，验收在本地做——
-发版前的本地验收命令见下。
+两个打包任务都调用 `npm run e2e:embedded -- --packaged`。脚本用隔离的 PATH 启动产物，验证内嵌 Node、pi 真实工具调用、工单 worktree、Git 提交身份和验收后的释放。
 
 ## 发布物的验收
 
 | 平台 | 怎么跑 | 判据 |
 |---|---|---|
-| Windows | 解压 zip，`cubicle.exe`（或 `Start-Cubicle.ps1`） | 办公室画面 + 左轨五入口；学院浮层可开；数据落 `%APPDATA%\cubicle` |
+| Windows | 解压 zip，`cubicle.exe`（或 `Start-Cubicle.ps1`） | 办公室画面 + 左轨五入口；学院浮层可开；数据落 `%APPDATA%\cubicle-embedded` |
 | macOS Intel | 解压，首次运行去 quarantine（未签名），macOS Ventura+ | 同上；细节见 [release-mac-intel.md](release-mac-intel.md) |
 
 发版前本地（Windows）跑：
 
 ```bash
 npm run check
-npm run build:renderer && npm run e2e:15   # 学院全链路正反断言
-npm run package && node -e "const fs=require('fs');const p='dist/package/win-unpacked/resources/app.asar';console.log(fs.existsSync(p)?'asar ok':'MISSING '+p)"
+npm run build:renderer && npm run e2e:embedded
+npm run package && npm run e2e:embedded -- --packaged
 ```
 
-打包内 vendored neo CLI 在 `app.asar` 里（`files: vendor/neo/**/*`）；运行时以
-`ELECTRON_RUN_AS_NODE` 子进程加载（asar-aware fs）。若改动该路径，改 `entry.cjs` 的
-`neoCliEntry` 并同步 `vendor/README.md`。
+打包产物从应用数据目录读本地学院资源。默认数据根使用 `cubicle-embedded`，早期版本的数据根可自行保留或清理。
 
 ## 已知边界
 

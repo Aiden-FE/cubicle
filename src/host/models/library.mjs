@@ -2,8 +2,8 @@
  * Engine-agnostic model library (ticket 14).
  *
  * One plain-text file — `<dataDir>/settings/models.json` — is the single
- * source of truth for provider connections and model capabilities. Engine
- * configs (pi models.json, codex homes, DSH profile) are derived from it.
+ * source of truth for provider connections and model capabilities. The host
+ * derives the built-in pi model configuration from it.
  *
  * Secrets never leave the host: renderer-facing reads return only a masked
  * key. The file is written atomically with 0600 permissions.
@@ -13,7 +13,6 @@ import path from "node:path";
 
 import { appError } from "../../shared/apperror.mjs";
 import {
-  ENGINE_PROTOCOLS,
   INITIAL_REASONING_LEVELS,
   MODEL_PROTOCOLS,
   REASONING_LEVELS,
@@ -116,7 +115,6 @@ function normalizeReasoningLevels(value) {
   }
   const offered = Object.keys(result).filter((level) => level !== "off" && result[level] !== null);
   if (offered.length === 0) return defaultReasoningLevels();
-  if (!("off" in result)) result.off = null;
   return result;
 }
 
@@ -304,8 +302,6 @@ function validateUrl(value) {
  */
 export function publicModelLibrary(library) {
   const resolved = resolveDefault(library);
-  /** @param {string} engine */
-  const compatibleRefs = (engine) => listCompatible(library, engine).map((entry) => entry.ref);
   return {
     providers: library.providers.map((provider) => ({
       key: provider.key,
@@ -329,11 +325,11 @@ export function publicModelLibrary(library) {
       modelId: library.defaultModel,
       ref: resolved?.ref ?? null,
     },
-    engines: Object.keys(ENGINE_PROTOCOLS).map((engine) => ({
-      engine,
-      protocols: protocolsForEngine(engine),
-      compatibleRefs: compatibleRefs(engine),
-    })),
+    engines: [{
+      engine: "pi",
+      protocols: protocolsForEngine("pi"),
+      compatibleRefs: listCompatible(library, "pi").map((entry) => entry.ref),
+    }],
     loadError: library.loadError ?? null,
   };
 }

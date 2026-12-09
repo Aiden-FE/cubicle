@@ -168,6 +168,7 @@ test("the CLI launch keeps the app-private CODEX_HOME, absolute -C, and the hook
     seedModels(dir);
     const session = sessionFixture(dir);
     const home = session.agentDir;
+    writeFileSync(path.join(session.workspaceDir, "AGENTS.md"), "project instructions\n", "utf8");
     let captured = /** @type {any} */ (null);
     const adapter = createCodexAdapter({
       dataDir: dir,
@@ -221,9 +222,14 @@ test("the CLI launch keeps the app-private CODEX_HOME, absolute -C, and the hook
       "规则表不落在员工可写的引擎目录：hook 只问宿主 /decide",
     );
 
-    // The persona injection landed in the employee's private workspace.
-    const agents = readFileSync(path.join(session.workspaceDir, "AGENTS.md"), "utf8");
-    assert.ok(agents.includes("persona-text"));
+    // The persona uses Codex's developer channel and preserves workspace instructions.
+    const developerLine = config.split("\n").find((line) => line.startsWith("developer_instructions = "));
+    assert.ok(developerLine);
+    const developerInstructions = JSON.parse(developerLine.slice("developer_instructions = ".length));
+    assert.match(developerInstructions, /persona-text/);
+    assert.match(developerInstructions, /引擎策略由 Cubicle 宿主注入/);
+    assert.equal(readFileSync(path.join(session.workspaceDir, "AGENTS.md"), "utf8"), "project instructions\n");
+    assert.equal(captured.args.at(-1), "说一句");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

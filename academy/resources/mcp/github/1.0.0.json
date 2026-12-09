@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "kind": "mcp",
+  "id": "github",
+  "version": "1.0.0",
+  "server": {
+    "transport": "http",
+    "url": "https://api.githubcopilot.com/mcp/",
+    "headers": { "Authorization": "env:GITHUB_MCP_AUTHORIZATION" }
+  }
+}

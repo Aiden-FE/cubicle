@@ -1,15 +1,4 @@
-/**
- * Ticket 14 acceptance run — settings + model library + DSH Desktop.
- *
- *   npm run build:renderer && npm run e2e:14
- *
- * Phase "settings": empty library (a deliberately invalid legacy pi
- * models.json is ignored), add a Responses provider + model through the
- * Settings UI, test the connection, risk-enable the installed DSH desktop,
- * hire an employee with dsh/model/reasoning and run one real ACP turn.
- * Phase "resume": fresh process on the same data dir — one more sentence must
- * resume the same ACP session id and complete.
- */
+/** Settings, model library, real pi Responses conversation and work order, and restart/resume. */
 import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
 import { existsSync } from "node:fs";
@@ -19,7 +8,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { printChecks, readJson } from "./e2e-harness.mjs";
-import { startCodexResponsesMock } from "./e2e-codex-responses-mock.mjs";
+import { startCodexResponsesMock as startResponsesFixture } from "./e2e-codex-responses-mock.mjs";
 
 const require = createRequire(import.meta.url);
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -44,7 +33,7 @@ async function launch(options) {
     env.CUBICLE_E2E_RUNNER = path.join("scripts", "e2e-14-runner.mjs");
     env.CUBICLE_E2E_OUT_DIR = outDir;
     env.CUBICLE_DATA_DIR = dataDir;
-    env.CUBICLE_E2E_DSH_BASE_URL = mock.baseUrl;
+    env.CUBICLE_E2E_MODEL_BASE_URL = mock.baseUrl;
     const extraFlags = process.env.CUBICLE_E2E_NO_SANDBOX === "0" ? [] : ["--no-sandbox"];
     const child = spawn(electronBinary, [...extraFlags, mainPath, "--cubicle-e2e"], {
       cwd: root,
@@ -62,9 +51,11 @@ await mkdir(outDir, { recursive: true });
 await mkdir(path.join(dataDir, "engines", "pi"), { recursive: true });
 await writeFile(path.join(dataDir, "engines", "pi", "models.json"), "{not-json", "utf8");
 
-const mock = await startCodexResponsesMock();
+const mock = await startResponsesFixture({
+  planner: () => ({ items: [{ type: "message", chunks: ["收到，模型连接正常。"] }] }),
+});
 
-console.log("ticket 14 e2e · phase settings（设置入口/模型库表单/测试连接/招聘选模型/真实 dsh ACP）");
+console.log("ticket 14 e2e · phase settings（设置入口/模型库表单/测试连接/招聘选模型/真实 pi Responses）");
 const firstCode = await launch({ phase: "settings" });
 const first = await readJson(path.join(outDir, "e2e-14-settings.json"));
 const firstOk = firstCode === 0 && printChecks("settings", first);
@@ -75,7 +66,7 @@ let sessionBefore = "";
 let runsBefore = 0;
 try {
   const db = new DatabaseSync(path.join(dataDir, "cubicle.db"), { readOnly: true });
-  const session = /** @type {any} */ (db.prepare("SELECT * FROM employee_session WHERE engine = 'dsh' ORDER BY id LIMIT 1").get());
+  const session = /** @type {any} */ (db.prepare("SELECT * FROM employee_session WHERE id = (SELECT employee_session_id FROM run WHERE task_id IS NULL ORDER BY id LIMIT 1)").get());
   const runs = /** @type {any[]} */ (db.prepare("SELECT id, engine, status FROM run ORDER BY id").all());
   const employee = /** @type {any} */ (db.prepare("SELECT id, name, role_snapshot FROM employee ORDER BY id LIMIT 1").get());
   // 票 a01 后 role_snapshot v2：engine/provider/model/reasoningEffort 是顶层钉选。
@@ -83,55 +74,53 @@ try {
   sessionBefore = String(session?.session_file ?? "");
   runsBefore = runs.length;
   proof.push({
-    name: "dsh 员工的会话实体指针是 acp:<uuid>",
-    ok: sessionBefore.startsWith("acp:"),
+    name: "pi 会话指针指向员工私有会话日志",
+    ok: path.isAbsolute(sessionBefore) && path.relative(dataDir, sessionBefore).startsWith(`engines${path.sep}pi${path.sep}employee-`) && sessionBefore.endsWith(".jsonl") && existsSync(sessionBefore),
     detail: sessionBefore,
   });
   proof.push({
-    name: "dsh 第一轮真实运行落库 completed",
-    ok: runs.some((run) => run.engine === "dsh" && run.status === "completed"),
+    name: "pi 第一轮真实运行落库 completed",
+    ok: runs.some((run) => run.engine === "pi" && run.status === "completed"),
     detail: JSON.stringify(runs),
   });
   proof.push({
     name: "员工快照冻结了 engine/provider/model/reasoningEffort",
     ok:
-      snapshot?.engine === "dsh" &&
-      snapshot?.provider === "e2e-dsh-gateway" &&
-      snapshot?.model === "cubicle-dsh-model" &&
+      snapshot?.engine === "pi" &&
+      snapshot?.provider === "e2e-pi-gateway" &&
+      snapshot?.model === "cubicle-pi-model" &&
       snapshot?.reasoningEffort === "high",
     detail: JSON.stringify(snapshot),
   });
-  // 票 a02：共享 engines/dsh/home 已废 —— profile 落在员工自己的 DSH_HOME 下。
-  const empId = Number(session?.employee_id ?? employee?.id ?? 0);
-  const patch = await readFile(path.join(dataDir, "engines", "dsh", `employee-${empId}`, "agent", "profiles", "acp", "cordis.patch.yml"), "utf8");
+  const derived = JSON.parse(await readFile(path.join(dataDir, "engines", "pi", "models.json"), "utf8"));
+  const provider = derived.providers?.["e2e-pi-gateway"];
   proof.push({
-    name: "DSH profile 在 Cubicle 数据目录内，用 apiKeyEnv 而不是明文 key",
-    ok: patch.includes("apiKeyEnv") && !patch.includes("e2e-dsh-key") && patch.includes("cubicle-dsh-model"),
-    detail: patch.slice(0, 160),
+    name: "pi 派生模型配置使用设置中的 Responses 供应商",
+    ok: provider?.api === "openai-responses" && provider?.baseUrl === mock.baseUrl && provider?.models?.some((/** @type {{id: string}} */ model) => model.id === "cubicle-pi-model"),
   });
   db.close();
 } catch (err) {
-  proof.push({ name: "DB/proof read", ok: false, detail: err instanceof MessagePort ? String(err) : String(err) });
+  proof.push({ name: "DB/proof read", ok: false, detail: String(err) });
 }
 
 if (firstOk) {
-  console.log("ticket 14 e2e · phase resume（重启后同一 ACP 会话续跑）");
+  console.log("ticket 14 e2e · phase resume（重启后同一 pi 会话续跑）");
   const secondCode = await launch({ phase: "resume" });
   const second = await readJson(path.join(outDir, "e2e-14-resume.json"));
   const secondOk = secondCode === 0 && printChecks("resume", second);
 
   try {
     const db = new DatabaseSync(path.join(dataDir, "cubicle.db"), { readOnly: true });
-    const session = /** @type {any} */ (db.prepare("SELECT * FROM employee_session WHERE engine = 'dsh' ORDER BY id LIMIT 1").get());
+    const session = /** @type {any} */ (db.prepare("SELECT * FROM employee_session WHERE id = (SELECT employee_session_id FROM run WHERE task_id IS NULL ORDER BY id LIMIT 1)").get());
     const runs = /** @type {any[]} */ (db.prepare("SELECT id, engine, status FROM run ORDER BY id").all());
     proof.push({
-      name: "重启后仍是同一个 dsh ACP 会话（session_file 未变）",
+      name: "重启后仍是同一个 pi 会话（session_file 未变）",
       ok: String(session?.session_file ?? "") === sessionBefore,
       detail: `${sessionBefore} → ${String(session?.session_file ?? "")}`,
     });
     proof.push({
-      name: "重启后新增一轮 dsh completed（runs +1）",
-      ok: runs.length === runsBefore + 1 && runs.at(-1)?.engine === "dsh" && runs.at(-1)?.status === "completed",
+      name: "重启后新增一轮 pi completed（runs +1）",
+      ok: runs.length === runsBefore + 1 && runs.at(-1)?.engine === "pi" && runs.at(-1)?.status === "completed",
       detail: `${runsBefore} → ${runs.length}`,
     });
     db.close();
@@ -139,6 +128,10 @@ if (firstOk) {
     proof.push({ name: "resume proof read", ok: false, detail: String(err) });
   }
 
+  proof.push({
+    name: "编辑后的提示词进入 pi Responses 请求的系统指令，重启续聊后仍生效",
+    ok: mock.requests.filter((entry) => entry.systemText.includes("CUBICLE-EMPLOYEE-PROMPT-14")).length >= 3,
+  });
   await writeFile(path.join(outDir, "proof.json"), `${JSON.stringify(proof, null, 2)}\n`, "utf8");
   for (const entry of proof) console.log(`  ${entry.ok ? "ok  " : "FAIL"}  ${entry.name}${entry.detail ? ` — ${entry.detail}` : ""}`);
   const allProof = proof.every((entry) => entry.ok);

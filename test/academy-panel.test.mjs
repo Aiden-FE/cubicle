@@ -6,7 +6,7 @@
  */
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, rm, writeFile, readFile } from "node:fs/promises";
+import { mkdtemp, mkdir, rm, writeFile, readFile, symlink, link } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -14,6 +14,7 @@ import { fileURLToPath } from "node:url";
 import { openStore } from "../src/host/store.mjs";
 import { createAcademyPanel } from "../src/host/academy/panel.mjs";
 import { readNeoRoleProjections } from "../src/host/academy/neo-roles.mjs";
+import { MAX_SKILL_DETAIL_BYTES } from "../src/host/academy/skill-files.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const VENDOR_CLI = path.join(root, "vendor", "neo", "bin", "neo.js");
@@ -78,6 +79,86 @@ async function seedLibrarySkill(neoHome, domain, skill, body = "BODY") {
   await writeFile(path.join(dir, "SKILL.md"), body, "utf8");
   return dir;
 }
+
+test("createContainer creates a Neo role and makes it available to hiring immediately", async () => {
+  const { dir, dispose } = await withTempDir("create-role");
+  const { store, neoHome, door } = makeDoor(dir);
+  try {
+    const created = await door.createContainer({ kind: "role", name: "editor" });
+    assert.match(created.echo, /editor/);
+    assert.deepEqual(created.snapshot.neoRoles, [{ key: "editor", name: "editor", domains: [] }]);
+    assert.match(await readFile(path.join(neoHome, "roles", "editor", "AGENTS.md"), "utf8"), /editor/);
+    const role = store.listRoles().find((/** @type {{ key: string }} */ item) => item.key === "editor");
+    assert.equal(role?.source, "neo");
+    const [desk] = store.officeSnapshot().desks;
+    const { employee } = store.hireEmployee({ deskId: desk.id, roleId: role.id });
+    assert.equal(employee.roleSnapshot.roleKey, "editor");
+    await seedLibrarySkill(neoHome, "documentation", "hello");
+    const dispatched = await door.dispatch({ domain: "documentation", roles: ["editor"] });
+    assert.deepEqual(dispatched.snapshot.neoRoles.find((row) => row.key === "editor")?.domains, ["documentation"]);
+  } finally {
+    store.close();
+    await dispose();
+  }
+});
+
+test("createContainer keeps a pending domain across restarts and scopes it to its Neo home", async () => {
+  const { dir, dispose } = await withTempDir("create-domain");
+  const first = makeDoor(dir);
+  let closed = false;
+  try {
+    const result = await first.door.createContainer({ kind: "domain", name: "documentation" });
+    assert.deepEqual(result.snapshot.domains, [{ name: "documentation", skills: 0, pending: true }]);
+    assert.deepEqual(result.snapshot.rows, []);
+    await assert.rejects(readFile(path.join(first.neoHome, "library", "documentation")), { code: "ENOENT" });
+    first.store.close();
+    closed = true;
+    const reopened = makeDoor(dir);
+    try {
+      assert.deepEqual((await reopened.door.snapshot()).domains, result.snapshot.domains);
+      const alternate = createAcademyPanel({ store: reopened.store, nodeBinary: process.execPath, cliEntry: VENDOR_CLI,
+        env: { ...reopened.env, NEO_HOME: path.join(dir, "other-neo") } });
+      assert.deepEqual((await alternate.snapshot()).domains, []);
+    } finally {
+      reopened.store.close();
+    }
+  } finally {
+    if (!closed) first.store.close();
+    await dispose();
+  }
+});
+
+test("createContainer rejects malformed and reserved names and preserves existing roles and domains", async () => {
+  const { dir, dispose } = await withTempDir("container-duplicates");
+  const { store, neoHome, door } = makeDoor(dir);
+  try {
+    await assert.rejects(door.createContainer({ kind: "skill", name: "editor" }), { code: "invalid_payload" });
+    for (const kind of ["role", "domain"]) {
+      await assert.rejects(door.createContainer({ kind, name: "../editor" }), { code: "invalid_payload" });
+      await assert.rejects(door.createContainer({ kind, name: "default" }), { code: "academy_container_reserved" });
+      await assert.rejects(door.createContainer({ kind, name: "com1" }), { code: "academy_container_reserved" });
+    }
+    await assert.rejects(door.createContainer({ kind: "role", name: "programmer" }), { code: "academy_container_exists" });
+    await assert.rejects(readFile(path.join(neoHome, "roles", "programmer", "AGENTS.md")), { code: "ENOENT" });
+    await mkdir(path.join(neoHome, "roles", "external"), { recursive: true });
+    const persona = path.join(neoHome, "roles", "external", "AGENTS.md");
+    await writeFile(persona, "original persona");
+    await assert.rejects(door.createContainer({ kind: "role", name: "external" }), { code: "academy_container_exists" });
+    assert.equal(await readFile(persona, "utf8"), "original persona");
+    await seedLibrarySkill(neoHome, "external", "hello");
+    await assert.rejects(door.createContainer({ kind: "domain", name: "external" }), { code: "academy_container_exists" });
+    const attempts = await Promise.allSettled([
+      door.createContainer({ kind: "domain", name: "pending" }),
+      door.createContainer({ kind: "domain", name: "pending" }),
+    ]);
+    assert.equal(attempts.filter((outcome) => outcome.status === "fulfilled").length, 1);
+    assert.equal(attempts.find((outcome) => outcome.status === "rejected")?.reason.code, "academy_container_exists");
+    await assert.rejects(door.dispatch({ domain: "pending", roles: ["external"] }), { code: "academy_unknown_domain" });
+  } finally {
+    store.close();
+    await dispose();
+  }
+});
 
 test("probe: the vendored bundle answers and meets the required version", async () => {
   const { dir, dispose } = await withTempDir("probe-ok");
@@ -267,14 +348,19 @@ test("装 (install) via the vendored CLI from a LOCAL source: echo readable, mar
     await mkdir(path.join(src, "skills", "hello-panel"), { recursive: true });
     await writeFile(path.join(src, "skills", "hello-panel", "SKILL.md"), "---\nname: hello-panel\ndescription: A panel demo skill\n---\nhi\n", "utf8");
 
+    const pending = await door.createContainer({ kind: "domain", name: "demo" });
+    assert.deepEqual(pending.snapshot.domains, [{ name: "demo", skills: 0, pending: true }]);
     const out = await door.install({ source: src, target: "domain", targetName: "demo" });
     assert.match(out.echo, /installed hello-panel/);
+    assert.deepEqual(out.snapshot.domains, [{ name: "demo", skills: 1, pending: false }]);
     const mark = store.listAcademyMarks().find((/** @type {any} */ m) => m.resourceKey === "d:demo");
     assert.equal(mark?.kind, "local");
     assert.equal(mark?.source, src);
     const row = out.snapshot.rows.find((r) => r.resourceKey === "d:demo/hello-panel");
     assert.ok(row, `rows: ${JSON.stringify(out.snapshot.rows.map((r) => r.resourceKey))}`);
     assert.equal(row.kind, "local");
+    await rm(path.join(neoHome, "library", "demo"), { recursive: true });
+    assert.deepEqual((await door.snapshot()).domains, [], "an assimilated pending domain must not reappear after external removal");
   } finally {
     await dispose();
   }
@@ -294,6 +380,98 @@ test("装 failure: readable reason comes back through the door (academy_cli_fail
       },
     );
   } finally {
+    await dispose();
+  }
+});
+
+test("detail returns exact role and domain Markdown, even with a missing CLI", async () => {
+  const { dir, dispose } = await withTempDir("detail");
+  const { store, neoHome, env } = makeDoor(dir);
+  try {
+    const body = "---\r\nname: hello\r\n---\r\n# 你好\r\n";
+    await seedRole(neoHome, store, { key: "editor", skills: { "Hello-v2.md": body } });
+    await seedLibrarySkill(neoHome, "shared", "hello", "# Domain skill\n");
+    const door = createAcademyPanel({ store, nodeBinary: process.execPath, cliEntry: path.join(dir, "missing.js"), env });
+    assert.deepEqual(await door.detail({ resourceKey: "r:editor/Hello-v2.md" }), { content: body });
+    assert.deepEqual(await door.detail({ resourceKey: "d:shared/hello" }), { content: "# Domain skill\n" });
+    await assert.rejects(door.detail({ resourceKey: "r:editor/missing" }), { code: "academy_resource_not_found" });
+  } finally {
+    store.close();
+    await dispose();
+  }
+});
+
+test("detail rejects malformed keys, junctions and oversized files", async () => {
+  const { dir, dispose } = await withTempDir("detail-unsafe");
+  const { store, neoHome, door } = makeDoor(dir);
+  try {
+    for (const resourceKey of [undefined, "r:editor", "d:../hello", "r:editor/../../file", "r:editor/a\\b", "r:editor/file:secret", "r:editor/COM1.md", "r:editor/hello.", "r:editor/hello\n", "r:editor/*", "r:editor/-flag"]) {
+      await assert.rejects(door.detail({ resourceKey }), { code: "invalid_payload" });
+      await assert.rejects(door.remove({ resourceKey }), { code: "invalid_payload" });
+    }
+    const external = path.join(dir, "outside-neo-home");
+    await mkdir(external);
+    await writeFile(path.join(external, "SKILL.md"), "private");
+    const domainDir = path.join(neoHome, "library", "shared");
+    await mkdir(domainDir, { recursive: true });
+    await symlink(external, path.join(domainDir, "linked"), process.platform === "win32" ? "junction" : "dir");
+    await assert.rejects(door.detail({ resourceKey: "d:shared/linked" }), { code: "academy_resource_unsafe_path" });
+    const hardLinkedSkill = path.join(domainDir, "hard-linked");
+    await mkdir(hardLinkedSkill);
+    await link(path.join(external, "SKILL.md"), path.join(hardLinkedSkill, "SKILL.md"));
+    await assert.rejects(door.detail({ resourceKey: "d:shared/hard-linked" }), { code: "academy_resource_unsafe_path" });
+
+    const atLimit = "x".repeat(MAX_SKILL_DETAIL_BYTES);
+    await seedLibrarySkill(neoHome, "shared", "exact", atLimit);
+    await seedLibrarySkill(neoHome, "shared", "large", atLimit + "界");
+    assert.equal((await door.detail({ resourceKey: "d:shared/exact" })).content, atLimit);
+    await assert.rejects(door.detail({ resourceKey: "d:shared/large" }), { code: "academy_skill_too_large" });
+  } finally {
+    store.close();
+    await dispose();
+  }
+});
+
+test("remove uses the role-only Neo CLI and refreshes the skill projection", async () => {
+  const { dir, dispose } = await withTempDir("remove");
+  const { store, neoHome, door } = makeDoor(dir);
+  try {
+    await seedRole(neoHome, store, { key: "editor", skills: { shared: "# Role", keep: "# Keep" } });
+    const domainDir = await seedLibrarySkill(neoHome, "shared", "shared", "# Domain");
+    await assert.rejects(door.remove({ resourceKey: "d:shared/shared" }), { code: "academy_domain_remove_unsupported" });
+    const { echo, snapshot } = await door.remove({ resourceKey: "r:editor/shared" });
+    assert.match(echo, /removed shared from role editor/);
+    assert.deepEqual(snapshot.rows.map((row) => row.resourceKey), ["d:shared/shared", "r:editor/keep"]);
+    assert.deepEqual(store.listRoles().find((/** @type {{key: string}} */ r) => r.key === "editor").skills.map((/** @type {{name: string}} */ s) => s.name), ["keep"]);
+    assert.equal(await readFile(path.join(domainDir, "SKILL.md"), "utf8"), "# Domain");
+    await assert.rejects(door.detail({ resourceKey: "r:editor/shared" }), { code: "academy_resource_not_found" });
+  } finally {
+    store.close();
+    await dispose();
+  }
+});
+
+test("remove protects live role skills across companies, including inherited default skills", async () => {
+  const { dir, dispose } = await withTempDir("remove-in-use");
+  const { store, neoHome, door } = makeDoor(dir);
+  try {
+    await seedRole(neoHome, store, { key: "editor" });
+    const role = store.listRoles().find((/** @type {{key: string}} */ r) => r.key === "editor");
+    const company = store.createCompany({ name: "Other company" });
+    const group = store.createProjectGroup({ companyId: company.id, name: "Other group" });
+    const [desk] = store.listDesks({ groupId: group.id });
+    store.hireEmployee({ deskId: desk.id, roleId: role.id });
+    // A skill added after hiring is still consumed by the live assembly on dispatch.
+    await seedRole(neoHome, store, { key: "editor", skills: { later: "# Role" } });
+    await seedRole(neoHome, store, { key: "default", skills: { base: "# Base" } });
+    await seedRole(neoHome, store, { key: "unused", skills: { later: "# Unused" } });
+    for (const [resourceKey, content] of [["r:editor/later", "# Role"], ["r:default/base", "# Base"]]) {
+      await assert.rejects(door.remove({ resourceKey }), { code: "academy_skill_in_use" });
+      assert.deepEqual(await door.detail({ resourceKey }), { content });
+    }
+    assert.match((await door.remove({ resourceKey: "r:unused/later" })).echo, /removed later from role unused/);
+  } finally {
+    store.close();
     await dispose();
   }
 });

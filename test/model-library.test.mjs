@@ -119,15 +119,16 @@ test("model defaults are 1M context / 128K output / text+image and reasoning lev
     assert.equal(model.maxTokens, 128_000);
     assert.deepEqual(model.input, ["text", "image"]);
     assert.equal(model.reasoning, true);
-    assert.equal(model.reasoningLevels?.off, null);
-    assert.equal(model.reasoningLevels?.low, "low");
-    assert.equal(model.reasoningLevels?.max, "max");
+    assert.deepEqual(model.reasoningLevels, { low: "low", max: "max" });
+
+    saveModel(dir, "acme", { id: "m1", reasoning: true, reasoningLevels: { off: null, low: "low" } });
+    assert.deepEqual(readModelLibrary(dir).providers[0].models[0].reasoningLevels, { off: null, low: "low" });
   } finally {
     dispose();
   }
 });
 
-test("default resolution and engine compatibility: codex only takes Responses", () => {
+test("the public model library offers both supported protocols through pi", () => {
   const { dir, dispose } = withDir("resolve");
   try {
     saveProvider(dir, {
@@ -155,12 +156,14 @@ test("default resolution and engine compatibility: codex only takes Responses", 
     assert.equal(library.defaultProvider, "acme");
     assert.equal(library.defaultModel, "acme-max");
     assert.equal(resolveModelForManifest(library, "pi", {}).ref, "acme/acme-max");
-    assert.equal(resolveModelForManifest(library, "codex", {}).ref, "acme/acme-max");
     assert.equal(resolveModelForManifest(library, "pi", { provider: "chat-only", model: "chat-model" }).ref, "chat-only/chat-model");
-    assert.throws(
-      () => resolveModelForManifest(library, "codex", { provider: "chat-only", model: "chat-model" }),
-      (/** @type {any} */ err) => err.code === "model_incompatible",
-    );
+    const published = publicModelLibrary(library);
+    assert.deepEqual(published.engines, [{
+      engine: "pi",
+      protocols: ["openai-responses", "openai-completions"],
+      compatibleRefs: ["acme/acme-max", "chat-only/chat-model"],
+    }]);
+    assert.equal(published.defaults.ref, "acme/acme-max");
     assert.throws(
       () => resolveModelForManifest(library, "pi", { provider: "acme", model: "missing" }),
       (/** @type {any} */ err) => err.code === "engine_model_missing",

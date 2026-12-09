@@ -16,6 +16,7 @@ function withCoordinator({ choice, pauseAllImpl, awaitQuietImpl }) {
   /** @type {string[]} */
   const events = [];
   const coordinator = createExitCoordinator({
+    hasActiveRuns: async () => true,
     showMessageBox: async (dialog) => {
       events.push(`dialog:${dialog.buttons.join("|")}`);
       return choice;
@@ -33,6 +34,37 @@ function withCoordinator({ choice, pauseAllImpl, awaitQuietImpl }) {
   });
   return { coordinator, events };
 }
+
+test("宿主已确认没有正在执行的员工时，直接退出且不显示确认框", async () => {
+  /** @type {string[]} */
+  const events = [];
+  const coordinator = createExitCoordinator({
+    hasActiveRuns: async () => false,
+    showMessageBox: async () => { events.push("dialog"); return 2; },
+    pauseAll: async () => { events.push("pauseAll"); },
+    awaitQuiet: async () => { events.push("awaitQuiet"); },
+    allowQuit: () => events.push("allowQuit"),
+  });
+  await coordinator.requestClose();
+  assert.deepEqual(events, ["awaitQuiet", "allowQuit"]);
+  assert.equal(coordinator.exiting, true);
+});
+
+test("状态查询失败时，确认框如实提示状态未知", async () => {
+  /** @type {string[]} */
+  const events = [];
+  const coordinator = createExitCoordinator({
+    hasActiveRuns: async () => { throw new Error("host_timeout"); },
+    showMessageBox: async ({ detail }) => { events.push(detail); return 2; },
+    pauseAll: async () => { events.push("pauseAll"); },
+    awaitQuiet: async () => { events.push("awaitQuiet"); },
+    allowQuit: () => events.push("allowQuit"),
+  });
+  await coordinator.requestClose();
+  assert.equal(events.length, 1);
+  assert.match(events[0], /暂时无法确认/);
+  assert.equal(coordinator.exiting, false);
+});
 
 test("退出出现三选对话：直接退 / 等完成 / 取消（验收 4）", async () => {
   const { coordinator, events } = withCoordinator({ choice: 2 });
@@ -65,6 +97,7 @@ test("对话框开着时再点关闭：不叠第二个对话框（关闭只问�
   let resolveChoice = /** @type {((n: number) => void) | null} */ (null);
   const events = /** @type {string[]} */ ([]);
   const coordinator = createExitCoordinator({
+    hasActiveRuns: async () => true,
     showMessageBox: () => {
       events.push("dialog");
       return new Promise((resolve) => (resolveChoice = resolve));

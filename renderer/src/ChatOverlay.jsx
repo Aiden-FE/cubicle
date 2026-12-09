@@ -1,5 +1,4 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { EngineCard } from "./EngineCard.jsx";
 import { useDialog } from "./useDialog.js";
 
 // Topic name mirrored from src/shared/envelope.mjs TOPICS (process boundary).
@@ -186,8 +185,6 @@ export function ChatOverlay({ employee, onClose }) {
           ✕
         </button>
       </header>
-
-      <EngineCard employee={employee} />
 
       <div className="chat-events" data-testid="chat-events" ref={listRef} onScroll={onScroll}>
         {items.length === 0 ? (

@@ -223,19 +223,21 @@ async function readPersona(agentsMdPath) {
  * hashes — display only, assembly never consumes this.)
  *
  * @param {string} dir
+ * @param {{strict?: boolean}} [options] Fail on unreadable or linked content when pinning an employee's skill.
  * @returns {Promise<string>}
  */
-export async function dirContentSha(dir) {
+export async function dirContentSha(dir, { strict = false } = {}) {
   /** @type {{ rel: string, full: string }[]} */
   const files = [];
-  await walkFiles(dir, "", files);
+  await walkFiles(dir, "", files, strict);
   files.sort((a, b) => (a.rel < b.rel ? -1 : a.rel > b.rel ? 1 : 0));
   const outer = createHash("sha256");
   for (const file of files) {
     const inner = createHash("sha256");
     try {
       inner.update(await fs.readFile(file.full));
-    } catch {
+    } catch (error) {
+      if (strict) throw error;
       inner.update("<unreadable>");
     }
     outer.update(`${file.rel}\n${inner.digest("hex")}\n`);
@@ -247,19 +249,28 @@ export async function dirContentSha(dir) {
  * @param {string} dir
  * @param {string} rel
  * @param {{ rel: string, full: string }[]} out
+ * @param {boolean} strict
  */
-async function walkFiles(dir, rel, out) {
+async function walkFiles(dir, rel, out, strict) {
   let entries;
   try {
     entries = await fs.readdir(dir, { withFileTypes: true });
-  } catch {
+  } catch (error) {
+    if (strict) throw error;
     return;
   }
   for (const entry of entries) {
     const full = path.join(dir, entry.name);
     const entryRel = rel.length > 0 ? `${rel}/${entry.name}` : entry.name;
+    // realpath also detects junctions reported as regular directories by Electron's Node.
+    if (strict) {
+      const info = await fs.lstat(full);
+      if ((!info.isDirectory() && !(info.isFile() && info.nlink === 1)) || path.relative(full, await fs.realpath(full)) !== "") {
+        throw new Error("Skill contains a linked or unsupported entry");
+      }
+    }
     if (entry.isDirectory()) {
-      await walkFiles(full, entryRel, out);
+      await walkFiles(full, entryRel, out, strict);
     } else if (entry.isFile()) {
       out.push({ rel: entryRel, full });
     }

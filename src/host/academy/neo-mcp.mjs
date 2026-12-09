@@ -107,8 +107,12 @@ function parseServer(role, name, raw) {
   return { transport, url, ...(headers !== undefined ? { headers } : {}) };
 }
 
-/** @param {string} file @param {string} role @returns {Promise<McpServers>} */
-async function readOneMcpYaml(file, role) {
+/**
+ * @typedef {{selected?: Set<string>, catalog?: Map<string, {source: string, unavailable?: boolean}>}} McpReadOptions
+ */
+
+/** @param {string} file @param {string} role @param {McpReadOptions} options @returns {Promise<McpServers>} */
+async function readOneMcpYaml(file, role, { selected, catalog }) {
   let text;
   try {
     text = await fs.readFile(file, "utf8");
@@ -136,10 +140,17 @@ async function readOneMcpYaml(file, role) {
   /** @type {McpServers} */
   const servers = {};
   for (const [name, value] of Object.entries(doc.servers)) {
-    if (name === "__proto__" || name === "constructor" || name === "prototype") {
-      throw invalid(role, `servers.${name}`, "保留属性名不允许作为 server 名");
+    if (selected && !selected.has(name)) continue;
+    try {
+      if (name === "__proto__" || name === "constructor" || name === "prototype") {
+        throw invalid(role, `servers.${name}`, "保留属性名不允许作为 server 名");
+      }
+      servers[name] = parseServer(role, name, value);
+      catalog?.set(name, { source: role });
+    } catch (error) {
+      if (!catalog) throw error;
+      catalog.set(name, { source: role, unavailable: true });
     }
-    servers[name] = parseServer(role, name, value);
   }
   return servers;
 }
@@ -150,12 +161,13 @@ async function readOneMcpYaml(file, role) {
  * path applies, applied to the reader Cubicle needs for its own rendering.
  *
  * @param {string} neoHome @param {string} role
+ * @param {McpReadOptions} [options]
  * @returns {Promise<McpServers>}
  */
-export async function readRoleMcpServers(neoHome, role) {
-  const base = await readOneMcpYaml(path.join(neoHome, "roles", "default", "mcp.yaml"), "default");
+export async function readRoleMcpServers(neoHome, role, options = {}) {
+  const base = await readOneMcpYaml(path.join(neoHome, "roles", "default", "mcp.yaml"), "default", options);
   if (role === "default") return base;
-  const own = await readOneMcpYaml(path.join(neoHome, "roles", role, "mcp.yaml"), role);
+  const own = await readOneMcpYaml(path.join(neoHome, "roles", role, "mcp.yaml"), role, options);
   return { ...base, ...own };
 }
 

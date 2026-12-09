@@ -23,8 +23,12 @@ export interface CubicleBridge {
   appInfo(): Promise<AppInfo>;
   /** 打开员工工作区（main 从 employeeId 推路径，渲染进程不传路径）。 */
   openWorkspace(employeeId: number): Promise<string>;
-  /** 打开引擎 BYOK 配置目录（main 从 dataDir + engine 推路径）。 */
-  openEngineDir(engine: string): Promise<string>;
+  /** 通过系统对话框选择目录，取消时返回 null。 */
+  pickWorkspaceFolder(): Promise<string | null>;
+  /** 先显示原生确认框，确认后初始化选择的目录。 */
+  confirmInitializeWorkspace(workspaceRoot: string): Promise<{ initialized: boolean; error?: string }>;
+  /** 按项目组 ID 打开已绑定目录，成功时返回空字符串。 */
+  openProjectGroupWorkspace(groupId: number): Promise<string>;
 }
 
 /** Main-process app metadata for the About overlay (ticket 13). */

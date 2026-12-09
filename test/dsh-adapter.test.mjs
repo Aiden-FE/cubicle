@@ -11,6 +11,10 @@
  */
 import test from "node:test";
 import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
+import { PassThrough } from "node:stream";
+import { pathToFileURL } from "node:url";
+import { parse } from "yaml";
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -67,6 +71,7 @@ function seedLibrary(dir) {
  * @param {string} dir data dir
  * @param {number} employeeId
  * @param {string} engine
+ * @returns {import("../src/host/store.mjs").EmployeeSessionRow}
  */
 function sessionRowFor(dir, employeeId, engine = "dsh") {
   const dirs = enginePaths(dir, engine, employeeId);
@@ -195,6 +200,56 @@ test("dsh session/new keeps mcpServers empty without assembly, mapped when acade
       delete process.env.A04_DSH_HDR;
     }
   } finally {
+    dispose();
+  }
+});
+
+test("dsh registers literal system instructions and reloads the private ACP process before resume", async () => {
+  const { dir, dispose } = withDir("system-instructions");
+  const processes = /** @type {{ cwd: string, method: string, params: any }[][]} */ ([]);
+  const adapter = createDshAdapter({
+    dataDir: dir,
+    dshExe: process.execPath,
+    dshEntry: process.execPath,
+    spawnProcess: /** @type {typeof import("node:child_process").spawn} */ (/** @type {any} */ ((/** @type {string} */ _exe, /** @type {string[]} */ _args, /** @type {{ cwd: string }} */ { cwd }) => {
+      const child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(), kill: () => true });
+      const calls = /** @type {typeof processes[number]} */ ([]);
+      processes.push(calls);
+      child.stdin.on("data", (chunk) => {
+        const { id, method, params } = JSON.parse(String(chunk));
+        calls.push({ cwd, method, params });
+        const configOptions = [{ id: "model", options: [{ options: [{ value: JSON.stringify(["acme", "acme-max"]) }] }] }];
+        const result = method === "session/new" ? { sessionId: "saved-session", configOptions } : { configOptions };
+        child.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", id, result })}\n`);
+      });
+      return child;
+    })),
+  });
+  try {
+    seedLibrary(dir);
+    const session = sessionRowFor(dir, 1);
+    const employee = { name: "A", roleSnapshot: { model: "acme/acme-max", systemPrompt: "  {{literal}}\ncustom  " }, role: { manifest: { persona: "inherited" } } };
+    const open = () => adapter.open({ employee, session, onEvent: () => {} });
+    const first = await open();
+    await first.prompt("the user text");
+    const readPatch = () => parse(readFileSync(path.join(processes.at(-1)?.[0].cwd ?? "", "cordis.patch.yml"), "utf8"));
+    const row = readPatch().find((/** @type {any} */ patch) => patch.insert)?.insert[0];
+    assert.equal(row.config.text, "你是员工「A」，角色：A。\n\n  {{literal}}\ncustom  ");
+    const pluginPath = path.join(processes[0][0].cwd, row.name);
+    const plugin = await import(pathToFileURL(pluginPath).href);
+    let section;
+    plugin.apply({ effect: (/** @type {() => void} */ fn) => fn(), systemPrompt: { getSectionOrder: () => 0, section: (/** @type {any} */ value) => { section = value; } } }, row.config);
+    assert.deepEqual(section, { name: "cubicle-employee-instructions", order: 1, text: row.config.text, interpolate: false });
+    assert.deepEqual(processes[0].find((call) => call.method === "session/prompt")?.params.prompt, [{ type: "text", text: "the user text" }]);
+
+    session.sessionFile = first.sessionFile();
+    employee.roleSnapshot.systemPrompt = "";
+    await open();
+    assert.equal(processes.length, 2);
+    assert.equal(processes[1].find((call) => call.method === "session/resume")?.params.sessionId, "saved-session");
+    assert.equal(readPatch().find((/** @type {any} */ patch) => patch.insert)?.insert[0].config.text, "你是员工「A」，角色：A。");
+  } finally {
+    adapter.shutdown();
     dispose();
   }
 });

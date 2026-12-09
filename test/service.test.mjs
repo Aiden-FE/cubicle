@@ -1,13 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
 /**
  * Every service fixture starts with a usable pi model library. Ticket 14 made
- * hiring/engine switching depend on it; tests that don't exercise models still
+ * hiring depends on it; tests that don't exercise models still
  * need the same office baseline.
  * @param {string} dataDir
  */
@@ -51,22 +51,37 @@ function seedTestLibrary(dataDir) {
 
 import { openStore } from "../src/host/store.mjs";
 import { createService } from "../src/host/service.mjs";
-import { appError } from "../src/shared/apperror.mjs";
+import { ACADEMY_CATALOG_URL, createAcademy } from "../src/host/academy/native.mjs";
 import { createRunManager } from "../src/host/engine/run-manager.mjs";
 import { createTaskRunHook } from "../src/host/task/artifacts.mjs";
 import { createDutyRuntime } from "../src/host/duty/runtime.mjs";
 import { createGitReader } from "../src/host/git/reader.mjs";
+import { initializeEmptyWorkspace } from "../src/host/git/init-workspace.mjs";
+import { createTaskWorktrees } from "../src/host/git/worktrees.mjs";
+import { employeeWorkspaceDir } from "../src/host/engine/paths.mjs";
 import { createInvoke } from "../src/shared/envelope.mjs";
 
 /**
  * @param {string} name
+ * @param {boolean} [withAcademy]
  */
-async function withService(name) {
+async function withService(name, withAcademy = false) {
   const dataDir = await mkdtemp(path.join(tmpdir(), `cubicle-service-${name}-`));
   const store = openStore({ dataDir });
   seedTestLibrary(dataDir);
+  const academy = withAcademy ? createAcademy({
+    dataDir,
+    store: { syncRoleProjection: (roles) => store.syncRoleProjection(roles, "academy") },
+    fetch: async (input) => {
+      const url = String(input);
+      assert.ok(url.startsWith(ACADEMY_CATALOG_URL.replace("catalog.json", "")));
+      const relative = url.slice(ACADEMY_CATALOG_URL.lastIndexOf("/") + 1);
+      return new Response(await readFile(new URL(`../academy/${relative}`, import.meta.url), "utf8"));
+    },
+  }) : undefined;
   const service = createService({
     store,
+    academy,
     hostInfo: { pid: 4242, startedAt: "2026-11-05T09:00:00.000Z" },
   });
   return {
@@ -212,6 +227,55 @@ test("employee.hire occupies the desk, answers with employee + desk, and emits d
     const occupied = snapshot.desks.filter((/** @type {any} */ d) => d.occupant !== null);
     assert.equal(occupied.length, 1);
     assert.equal(occupied[0].occupant.roleSnapshot.roleKey, "programmer");
+  } finally {
+    await dispose();
+  }
+});
+
+test("employee configuration validates and pins installed Academy resources per employee", async () => {
+  const { service, dispose } = await withService("employee-config", true);
+  const invoke = (/** @type {string} */ method, /** @type {Record<string, unknown>} */ payload = {}) =>
+    service.handleEnvelope(createInvoke("employee-config", method, payload));
+  try {
+    const { desks } = /** @type {any} */ ((await invoke("office.get")).reply.payload);
+    const { resources } = /** @type {any} */ ((await invoke("academy.refresh")).reply.payload);
+    const skill = resources.find((/** @type {{kind: string}} */ resource) => resource.kind === "skill");
+    const mcp = resources.find((/** @type {{kind: string}} */ resource) => resource.kind === "mcp");
+    for (const resource of [skill, mcp]) {
+      assert.equal((await invoke("academy.install", { ...resource, confirmed: true })).reply.ok, true);
+    }
+    assert.equal((await invoke("academy.role.save", { key: "test-academy", name: "Test Academy", resources: [skill, mcp] })).reply.ok, true);
+    const { roles } = /** @type {any} */ ((await invoke("role.list")).reply.payload);
+    const roleId = roles.find((/** @type {{key: string}} */ role) => role.key === "test-academy").id;
+    const hire = { deskId: desks[0].id, roleId };
+    const catalog = await invoke("employee.capabilities", { roleId });
+    assert.equal(catalog.reply.ok, true);
+    assert.equal(/** @type {any} */ (catalog.reply.payload).skills[0].name, skill.key);
+    assert.equal((await invoke("employee.hire", { ...hire, systemPrompt: 123 })).reply.error?.code, "invalid_payload");
+    assert.equal((await invoke("employee.hire", { ...hire, capabilities: { skills: ["../../fake"], mcpServers: [] } })).reply.error?.code, "academy_resource_unavailable");
+
+    const capabilities = { skills: [skill.key], mcpServers: [], skillHashes: { [skill.key]: "untrusted" } };
+    const result = await invoke("employee.hire", { ...hire, capabilities, systemPrompt: "  第一行\n第二行  " });
+    assert.equal(result.reply.ok, true);
+    assert.equal(result.events.length, 1);
+    const first = /** @type {any} */ (result.reply.payload).employee;
+    assert.equal(first.roleSnapshot.systemPrompt, "  第一行\n第二行  ");
+    assert.deepEqual(first.roleSnapshot.capabilities.skills, [skill.key]);
+    assert.deepEqual(first.roleSnapshot.capabilities.mcpServers, []);
+    assert.equal(first.roleSnapshot.capabilities.academy.resources[0].sha256, skill.sha256);
+
+    const second = /** @type {any} */ ((await invoke("employee.hire", { deskId: desks[1].id, roleId })).reply.payload).employee;
+    assert.equal(second.roleSnapshot.systemPrompt, undefined);
+    assert.deepEqual(second.roleSnapshot.capabilities.mcpServers, [mcp.key]);
+    const updated = await invoke("employee.update", { employeeId: first.id, systemPrompt: "" });
+    assert.equal(updated.reply.ok, true);
+    assert.equal(/** @type {any} */ (updated.reply.payload).employee.roleSnapshot.systemPrompt, "");
+    assert.deepEqual(/** @type {any} */ (updated.reply.payload).employee.roleSnapshot.capabilities, first.roleSnapshot.capabilities);
+    const reset = await invoke("employee.update", { employeeId: first.id, systemPrompt: null, refreshAcademy: true, capabilities: { skills: [], mcpServers: [] } });
+    assert.equal(reset.reply.ok, true);
+    const reloaded = /** @type {any} */ ((await invoke("office.get")).reply.payload).desks[0].occupant.roleSnapshot;
+    assert.equal(reloaded.systemPrompt, undefined);
+    assert.deepEqual(reloaded.capabilities.academy.resources, []);
   } finally {
     await dispose();
   }
@@ -528,33 +592,6 @@ async function withTaskService(name, options = {}) {
   };
 }
 
-// ——— ticket 11: engine badges / admission / probe / switching ———
-
-/**
- * @param {{ probe?: any, configured?: Record<string, boolean>, notify?: (p: any) => void }} [options]
- * @param {string} name
- */
-async function withEngineService(name, options = {}) {
-  const dataDir = await mkdtemp(path.join(tmpdir(), `cubicle-engine-service-${name}-`));
-  const store = openStore({ dataDir });
-  seedTestLibrary(dataDir);
-  const service = createService({
-    store,
-    hostInfo: { pid: 1, startedAt: "x" },
-      engineProbe: options.probe,
-    engineFacts: (/** @type {string} */ engine) => ({ configured: Boolean(options.configured?.[engine]) }),
-    notifyDomain: options.notify,
-  });
-  return {
-    service,
-    store,
-    dispose: async () => {
-      store.close();
-      await rm(dataDir, { recursive: true, force: true });
-    },
-  };
-}
-
 test("task.draft turns one sentence into an editable playbook contract", async () => {
   const { service, dispose } = await withTaskService("draft");
   try {
@@ -571,20 +608,14 @@ test("task.draft turns one sentence into an editable playbook contract", async (
   }
 });
 
-/** @param {unknown} payload @returns {Record<string, any>} */
-function enginesBy(payload) {
-  const engines = /** @type {{ engines: any[] } } */ (payload).engines;
-  return Object.fromEntries(engines.map((e) => [e.engine, e]));
-}
-
-test("engine.list shows the 已登录 badge for pi and 未装 + install guide for codex", async () => {
-  const { service, dispose } = await withEngineService("badges", { configured: { pi: true } });
+test("retired engine and Neo verbs have no host entrypoint", async () => {
+  const { service, dispose } = await withService("retired-verbs", true);
   try {
-    const engines = enginesBy(service.handle(createInvoke("e1", "engine.list", {})).reply.payload);
-    assert.equal(engines.pi.badge, "logged_in");
-    assert.equal(engines.pi.enabled, true);
-    assert.equal(engines.codex.badge, "not_installed"); // installed null/false
-    assert.match(engines.codex.installGuide, /codex/i);
+    for (const method of ["engine.list", "engine.enable", "engine.probe", "engine.overview", "employee.setEngine", "academy.createContainer", "academy.detail", "academy.remove", "academy.dispatch"]) {
+      const { reply, events } = await service.handleEnvelope(createInvoke("retired", method, {}));
+      assert.equal(reply.error?.code, "unknown_method", method);
+      assert.deepEqual(events, []);
+    }
   } finally {
     await dispose();
   }
@@ -647,6 +678,42 @@ test("with the real git door, a never-created workspace answers not_a_git_worksp
     assert.equal(reply.error?.code, "not_a_git_workspace", `got: ${JSON.stringify(reply.error)}`);
   } finally {
     await dispose();
+  }
+});
+
+test("task.create isolates a fallback employee Git repository and rejects an enclosing repository", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "cubicle-service-fallback-worktree-"));
+  const enclosingRepo = await realpath(dir);
+  await initializeEmptyWorkspace(enclosingRepo);
+  const dataDir = path.join(enclosingRepo, "data");
+  const store = openStore({ dataDir });
+  try {
+    const { desks } = store.officeSnapshot();
+    const { employee } = store.hireEmployee({ deskId: desks[0].id, roleId: store.listRoles()[0].id });
+    const workspace = employeeWorkspaceDir(dataDir, employee.id);
+    await mkdir(workspace, { recursive: true });
+    const workspaceDir = await realpath(workspace);
+    const service = createService({
+      store,
+      hostInfo: { pid: 1, startedAt: "" },
+      git: createGitReader(),
+      taskWorktrees: createTaskWorktrees({ dataDir }),
+    });
+    const create = () => service.handleEnvelope(createInvoke("fallback", "task.create", { employeeId: employee.id, text: "写文档" }));
+    const nested = await create();
+    assert.equal(nested.reply.error?.code, "not_a_git_workspace");
+
+    const { sha } = await initializeEmptyWorkspace(workspaceDir);
+    const isolated = await create();
+    assert.equal(isolated.reply.ok, true, JSON.stringify(isolated.reply.error));
+    const { task } = /** @type {{task: import("../src/host/store.mjs").TaskRow}} */ (isolated.reply.payload);
+    assert.equal(task.baseHead, sha);
+    assert.equal(task.worktree?.projectDir, workspaceDir);
+    assert.equal(task.worktree?.workspaceDir, task.workspaceDir);
+    assert.notEqual(task.workspaceDir, workspaceDir);
+  } finally {
+    store.close();
+    await rm(dir, { recursive: true, force: true });
   }
 });
 
@@ -967,22 +1034,6 @@ test("switching company only moves the view: other companies' tasks and counts s
   }
 });
 
-test("engine.overview answers with each engine's name and config directory (票 08 引擎中心外壳)", async () => {
-  const { service, dispose } = await withService("engine-overview");
-  try {
-    const { reply, events } = service.handle(createInvoke("e1", "engine.overview", {}));
-    assert.equal(reply.ok, true);
-    assert.deepEqual(events, []);
-    const payload = /** @type {any} */ (reply.payload);
-    const pi = payload.engines.find((/** @type {any} */ e) => e.name === "pi");
-    assert.ok(pi, `engines=${JSON.stringify(payload.engines)}`);
-    assert.ok(pi.configDir.endsWith(path.join("engines", "pi")), pi.configDir);
-    assert.ok(typeof payload.dataDir === "string" && payload.dataDir.length > 0);
-  } finally {
-    await dispose();
-  }
-});
-
 // — 上下班 (ticket 09: schedule/duty 信封、下班闸门、pauseAll 异步收尾) —
 
 /**
@@ -1273,118 +1324,58 @@ test("task.list 行携带 latestSessionStatus：下班暂停后「进行中」�
   }
 });
 
-test("engine badges move to 待配 key once installed but unconfigured, then 已登录", async () => {
-  /** @type {Record<string, boolean>} */
-  const flags = {};
-  const { service, store, dispose } = await withEngineService("badge-move", { configured: flags });
+test("hire and edit select a pi model without an engine field and reject alternate engines", async () => {
+  const { service, dispose } = await withService("pi-only");
+  const invoke = (/** @type {string} */ method, /** @type {Record<string, unknown>} */ payload = {}) =>
+    service.handle(createInvoke("pi-only", method, payload)).reply;
   try {
-    store.setEngineInstalled({ engine: "codex", installed: true, version: "codex-cli 0.163.0" });
-    let engines = enginesBy(service.handle(createInvoke("e2", "engine.list", {})).reply.payload);
-    assert.equal(engines.codex.badge, "needs_key");
-    assert.equal(engines.codex.version, "codex-cli 0.163.0");
-
-    flags.codex = true; // the engine center finished the BYOK config
-    engines = enginesBy(service.handle(createInvoke("e3", "engine.list", {})).reply.payload);
-    assert.equal(engines.codex.badge, "logged_in");
+    assert.equal(invoke("model.model.save", { providerKey: "cubicle", id: "explicit" }).ok, true);
+    const { desks } = /** @type {any} */ (invoke("office.get").payload);
+    const { roles } = /** @type {any} */ (invoke("role.list").payload);
+    const selection = { deskId: desks[0].id, roleId: roles[0].id, provider: "cubicle", model: "explicit" };
+    for (const engine of ["codex", "dsh"]) {
+      assert.equal(invoke("employee.hire", { ...selection, engine }).error?.code, "unsupported_engine");
+    }
+    const hired = invoke("employee.hire", selection);
+    assert.equal(hired.ok, true);
+    const { employee } = /** @type {any} */ (hired.payload);
+    assert.equal(employee.roleSnapshot.engine, "pi");
+    assert.equal(employee.roleSnapshot.model, "explicit");
+    for (const engine of ["codex", "dsh"]) {
+      assert.equal(invoke("employee.update", { employeeId: employee.id, engine }).error?.code, "unsupported_engine");
+      assert.equal(invoke("run.start", { employeeId: employee.id, text: "test", engine }).error?.code, "unsupported_engine");
+    }
+    const changed = invoke("employee.update", { employeeId: employee.id, provider: "cubicle", model: "cubicle-test-model" });
+    assert.equal(changed.ok, true);
+    assert.equal(/** @type {any} */ (changed.payload).employee.roleSnapshot.model, "cubicle-test-model");
   } finally {
     await dispose();
   }
 });
 
-test("engine.enable refuses an unprobed engine unless manualOverride is set (risk flag)", async () => {
-  const { service, store, dispose } = await withEngineService("enable");
+test("employee settings validate tool selections and apply edited budgets only to new tasks", async () => {
+  const { service, employeeId, dispose } = await withTaskService("employee-limits");
+  const update = (/** @type {Record<string, unknown>} */ options) => service.handle(
+    createInvoke("limits-update", "employee.update", { employeeId, ...options }),
+  ).reply;
   try {
-    const plain = service.handle(createInvoke("e4", "engine.enable", { engine: "codex" }));
-    assert.equal(plain.reply.ok, false);
-    assert.equal(plain.reply.error?.code, "probe_required");
-
-    const risky = service.handle(createInvoke("e5", "engine.enable", { engine: "codex", manualOverride: true }));
-    assert.equal(risky.reply.ok, true);
-    const state = /** @type {any} */ (store.engineState("codex"));
-    assert.equal(state.enabled, true);
-    assert.equal(state.manualOverride, true); // 风险标识
+    const existing = /** @type {any} */ ((await serviceTaskCreate(service, employeeId, "先建工单")).task);
+    assert.equal(update({ tokenBudgetPerTask: 0 }).error?.code, "invalid_payload");
+    assert.equal(update({ tools: ["unrecognized"] }).error?.code, "invalid_payload");
+    const changed = update({ tools: [], tokenBudgetPerTask: 42000 });
+    assert.equal(changed.ok, true);
+    assert.deepEqual(/** @type {any} */ (changed.payload).employee.roleSnapshot.tools, []);
+    const next = /** @type {any} */ ((await serviceTaskCreate(service, employeeId, "再建工单")).task);
+    assert.equal(next.tokenBudget, 42000);
+    const previous = /** @type {any} */ (service.handle(createInvoke("previous", "task.detail", { taskId: existing.id })).reply.payload);
+    assert.equal(previous.task.tokenBudget, existing.tokenBudget);
+    const reset = update({ tools: null });
+    assert.equal(/** @type {any} */ (reset.payload).employee.roleSnapshot.tools, undefined);
+    assert.equal(/** @type {any} */ (reset.payload).employee.roleSnapshot.cost.tokenBudgetPerTask, 42000);
   } finally {
     await dispose();
   }
 });
-
-test("engine.enable needs no override once the probe has passed", async () => {
-  const { service, store, dispose } = await withEngineService("enable-pass");
-  try {
-    store.setEngineProbeResult({ engine: "codex", status: "passed", probe: { verdicts: {} } });
-    const { reply } = service.handle(createInvoke("e6", "engine.enable", { engine: "codex" }));
-    assert.equal(reply.ok, true);
-    assert.equal(/** @type {any} */ (store.engineState("codex")).manualOverride, false);
-  } finally {
-    await dispose();
-  }
-});
-
-test("engine.probe kicks off the probe, reports running in-store, notifies on completion", async () => {
-  /** @type {string[]} */
-  const calls = [];
-  /** @type {(() => void) | undefined} */
-  let finishProbe;
-  /** @type {{ current: any }} */
-  const storeRef = { current: null };
-  const probe = {
-    /** @param {string} engine */
-    startProbe: (engine) =>
-      new Promise((res) => {
-        calls.push(engine);
-        finishProbe = () => {
-          // the probe runner itself lands the verdict in the store
-          storeRef.current.setEngineProbeResult({ engine, status: "passed", probe: { verdicts: {} } });
-          res({ engine, status: "passed", verdicts: {} });
-        };
-      }),
-  };
-  /** @type {any[]} */
-  const notified = [];
-  const { service, store, dispose } = await withEngineService("probe", { probe, notify: (p) => notified.push(p) });
-  storeRef.current = store;
-  try {
-    const { reply, events } = service.handle(createInvoke("e7", "engine.probe", { engine: "codex" }));
-    assert.equal(reply.ok, true);
-    assert.deepEqual(calls, ["codex"]);
-    assert.equal(/** @type {any} */ (store.engineState("codex")).probeStatus, "running");
-    assert.equal(/** @type {any} */ (events[0]).payload.reason, "engine.probe.start");
-
-    // a second probe while running is refused
-    const again = service.handle(createInvoke("e8", "engine.probe", { engine: "codex" }));
-    assert.equal(again.reply.error?.code, "engine_probe_running");
-
-    finishProbe?.();
-    await new Promise((r) => setTimeout(r, 0));
-    assert.equal(/** @type {any} */ (store.engineState("codex")).probeStatus, "passed");
-    assert.notEqual(notified.findIndex((p) => p.reason === "engine.probe"), -1);
-  } finally {
-    await dispose();
-  }
-});
-
-test("employee.setEngine requires admission and rewrites the frozen snapshot", async () => {
-  const { service, store, dispose } = await withEngineService("switch");
-  try {
-    const roles = store.listRoles();
-    const programmer = /** @type {any} */ (roles.find((r) => r.key === "programmer"));
-    const desk = store.listDesks({ groupId: store.officeSnapshot().groups[0].id })[0];
-    const employee = store.hireEmployee({ deskId: desk.id, roleId: programmer.id, name: "小程" }).employee;
-
-    const blocked = service.handle(createInvoke("e9", "employee.setEngine", { employeeId: employee.id, engine: "codex" }));
-    assert.equal(blocked.reply.ok, false);
-    assert.equal(blocked.reply.error?.code, "engine_not_admitted");
-
-    store.setEngineEnabled({ engine: "codex", enabled: true, manualOverride: true });
-    const ok = service.handle(createInvoke("e10", "employee.setEngine", { employeeId: employee.id, engine: "codex" }));
-    assert.equal(ok.reply.ok, true);
-    assert.equal(/** @type {any} */ (store.employeeById(employee.id)).roleSnapshot.engine, "codex");
-  } finally {
-    await dispose();
-  }
-});
-
-// — 失败与成本 (ticket 12: 人话原因上信封 / +50% 落库续跑 / 快照 token 聚合) —
 
 test("task.create 把角色 cost 的预算抄进任务行（detail 带 budget 与 measured）", async () => {
   const { service, employeeId, dispose } = await withTaskService("t12-budget-create");
@@ -1545,35 +1536,36 @@ async function withCrashService(name) {
   /**
    * 把「派了单、run 还在 running」的现场直接留下，然后 close+reopen 走真自愈。
    * @param {number} taskId
+   * @param {string} [engine]
    */
-  function crash(taskId) {
+  function crash(taskId, engine = "pi") {
     const empSession = store.getOrCreateEmployeeSession({
       employeeId: employee.id,
-      engine: "pi",
+      engine,
       agentDir: "a",
       sessionsDir: "s",
       workspaceDir: "w",
     });
     store.setTaskStatus(taskId, "running");
-    const ts = store.openTaskSession({ taskId, employeeSessionId: empSession.id, engine: "pi" });
+    const ts = store.openTaskSession({ taskId, employeeSessionId: empSession.id, engine });
     store.createRun({
       employeeId: employee.id,
       employeeSessionId: empSession.id,
-      engine: "pi",
+      engine,
       prompt: "慢活",
       taskId,
       taskSessionId: ts.id,
     });
     store.close();
-    currentStore = openStore({ dataDir }); // 重启：自愈把 run/task_session 落 interrupted、任务回待办
+    currentStore = openStore({ dataDir });
     return { store: currentStore, employeeSessionId: empSession.id, taskSessionId: ts.id };
   }
 
   /**
-   * @param {{ dutyPhase?: "on" | "grace" | "off", capabilities?: (engine: string) => { resumes: boolean } }} [options]
+   * @param {{ dutyPhase?: "on" | "grace" | "off" }} [options]
    */
   function buildService(options = {}) {
-    const { dutyPhase = "on", capabilities = () => ({ resumes: true }) } = options;
+    const { dutyPhase = "on" } = options;
     /** @type {((value?: unknown) => void) | null} */
     let releasePrompt = /** @type {((value?: unknown) => void) | null} */ (null);
     const runManager = createRunManager({
@@ -1603,7 +1595,6 @@ async function withCrashService(name) {
       runManager,
       git: /** @type {any} */ ({ head: () => ({ ok: true, sha: "a".repeat(40) }), audit: () => [] }),
       duty: /** @type {any} */ ({ phaseForEmployee: () => dutyPhase, applyOverride: () => ({ phase: dutyPhase }), pauseAll: async () => 0 }),
-      engineCapabilities: capabilities,
     });
     return { service, runManager };
   }
@@ -1647,7 +1638,7 @@ test("票 10 task.interrupted.list：重启后列出中断任务，canResume 按
     const lostPointer = path.join(h.dataDir, "engines", "pi", "gone.jsonl");
     shaped.store.setEmployeeSessionFile({ employeeSessionId: shaped.employeeSessionId, sessionFile: lostPointer });
 
-    const { service } = h.buildService({ capabilities: (engine) => ({ resumes: engine === "pi" }) });
+    const { service } = h.buildService();
     const missing = service.handle(createInvoke("x1", "task.interrupted.list", { companyId: 1 }));
     assert.equal(missing.reply.ok, true);
     let rows = /** @type {any[]} */ (/** @type {any} */ (missing.reply.payload).tasks);
@@ -1666,11 +1657,6 @@ test("票 10 task.interrupted.list：重启后列出中断任务，canResume 按
     assert.equal(ready[0].iterations, 1);
     assert.notEqual(ready[0].interruptedAt, null);
 
-    // 引擎给不出 resumes=true → 永远只能重跑。
-    const { service: strictService } = h.buildService({ capabilities: () => ({ resumes: false }) });
-    const strictPayload = /** @type {any} */ (strictService.handle(createInvoke("x3", "task.interrupted.list", { companyId: 1 })).reply.payload);
-    const strict = /** @type {any[]} */ (strictPayload.tasks);
-    assert.equal(strict[0].canResume, false);
   } finally {
     await h.dispose();
   }
@@ -1680,7 +1666,7 @@ test("票 10 task.resume：interrupted 任务走 09 resume 通道（追加会话
   const h = await withCrashService("resume");
   try {
     const task = h.store.createTask({
-      groupId: h.groupId, employeeId: h.employeeId, workspaceDir: "w",
+      groupId: h.groupId, employeeId: h.employeeId, workspaceDir: h.dataDir,
       title: "崩溃的慢活", goal: "慢", playbook: "free", acceptance: [], baseHead: "d".repeat(40),
     });
     const shaped = h.crash(task.id);
@@ -1708,30 +1694,26 @@ test("票 10 task.resume：interrupted 任务走 09 resume 通道（追加会话
   }
 });
 
-test("票 10 task.resume 的三道闸：不可恢复引擎、指针已丢、下班中都被拒且不留悬挂会话", async () => {
+test("票 10 task.resume：指针已丢和下班中都被拒且不留悬挂会话", async () => {
   const h = await withCrashService("resume-gates");
   try {
     const task = h.store.createTask({
-      groupId: h.groupId, employeeId: h.employeeId, workspaceDir: "w",
+      groupId: h.groupId, employeeId: h.employeeId, workspaceDir: h.dataDir,
       title: "崩溃的慢活", goal: "慢", playbook: "free", acceptance: [], baseHead: "d".repeat(40),
     });
     h.crash(task.id);
-
-    const noCap = h.buildService({ capabilities: () => ({ resumes: false }) });
-    const refused = noCap.service.handle(createInvoke("z1", "task.resume", { taskId: task.id }));
-    assert.equal(refused.reply.error?.code, "engine_not_resumable");
 
     const offDuty = h.buildService({ dutyPhase: "off" });
     const blocked = offDuty.service.handle(createInvoke("z2", "task.resume", { taskId: task.id }));
     assert.equal(blocked.reply.error?.code, "off_duty");
 
     // 指针 null（首轮崩溃且没落过指针）→ 也只能重跑。
-    const cap = h.buildService({ capabilities: (e) => ({ resumes: e === "pi" }) });
+    const cap = h.buildService();
     const nullPointer = cap.service.handle(createInvoke("z3", "task.resume", { taskId: task.id }));
     assert.equal(nullPointer.reply.error?.code, "engine_not_resumable");
 
-    for (const h2 of [noCap, offDuty, cap]) void h2;
-    assert.equal(h.store.listTaskSessions(task.id).length, 1, "被拒的三选都不留新会话行");  } finally {
+    assert.equal(h.store.listTaskSessions(task.id).length, 1, "被拒的请求都不留新会话行");
+  } finally {
     await h.dispose();
   }
 });
@@ -1740,7 +1722,7 @@ test("票 10 task.rerun：open 形状直接原合同再开工；续跑后崩溃�
   const h = await withCrashService("rerun");
   try {
     const task = h.store.createTask({
-      groupId: h.groupId, employeeId: h.employeeId, workspaceDir: "w",
+      groupId: h.groupId, employeeId: h.employeeId, workspaceDir: h.dataDir,
       title: "崩溃的慢活", goal: "慢", playbook: "free", acceptance: [], baseHead: "d".repeat(40),
     });
     h.crash(task.id);
@@ -1759,15 +1741,15 @@ test("票 10 task.rerun：open 形状直接原合同再开工；续跑后崩溃�
 
 test("票 10 rerun 的进行中形状（09 豁免：续跑后崩溃）：先落 failed（取消同边）再走 06 failed→running 出口", async () => {
   const dataDir = await mkdtemp(path.join(tmpdir(), "cubicle-rerun-shape-"));
+  const store = openStore({ dataDir });
   try {
-    const store = openStore({ dataDir });
-  seedTestLibrary(dataDir);
+    seedTestLibrary(dataDir);
     const group = store.officeSnapshot().groups[0];
     const programmer = /** @type {any} */ (store.listRoles().find((r) => r.key === "programmer"));
     const desk = store.listDesks({ groupId: group.id })[0];
     const employee = store.hireEmployee({ deskId: desk.id, roleId: programmer.id, name: "小程" }).employee;
     const task = store.createTask({
-      groupId: group.id, employeeId: employee.id, workspaceDir: "w",
+      groupId: group.id, employeeId: employee.id, workspaceDir: dataDir,
       title: "续跑后崩溃", goal: "慢", playbook: "free", acceptance: [], baseHead: "d".repeat(40),
     });
     // 摆出 09 豁免形状：任务停在 running；一轮 paused + 最近一轮 interrupted。
@@ -1803,7 +1785,6 @@ test("票 10 rerun 的进行中形状（09 豁免：续跑后崩溃）：先落 
       hostInfo: { pid: 1, startedAt: "x" },
       runManager,
       git: /** @type {any} */ ({ head: () => ({ ok: true, sha: "a".repeat(40) }), audit: () => [] }),
-      engineCapabilities: () => ({ resumes: true }),
     });
 
     const res = await service.handleEnvelope(createInvoke("r1", "task.rerun", { taskId: task.id }));
@@ -1814,9 +1795,9 @@ test("票 10 rerun 的进行中形状（09 豁免：续跑后崩溃）：先落 
     assert.deepEqual(store.listTaskSessions(task.id).map((s) => s.status), ["paused", "interrupted", "completed"]);
     const latest = /** @type {any} */ (store.latestRunForEmployee(employee.id));
     assert.ok(!String(latest.prompt).includes("中断"), "重跑不带续跑说明（原合同重发）");
-    store.close();
   } finally {
-    await rm(dataDir, { recursive: true, force: true });
+    store.close();
+    await rm(dataDir, { recursive: true, force: true, maxRetries: 5 });
   }
 });
 
@@ -1824,7 +1805,7 @@ test("票 10 task.abandon：中断任务落失败归档，历史（会话+产出
   const h = await withCrashService("abandon");
   try {
     const task = h.store.createTask({
-      groupId: h.groupId, employeeId: h.employeeId, workspaceDir: "w",
+      groupId: h.groupId, employeeId: h.employeeId, workspaceDir: h.dataDir,
       title: "崩溃的慢活", goal: "慢", playbook: "free", acceptance: [], baseHead: "d".repeat(40),
     });
     const shaped = h.crash(task.id);
@@ -1843,7 +1824,7 @@ test("票 10 task.abandon：中断任务落失败归档，历史（会话+产出
 
     // 从没中断过的待办也不能「放弃」——这道门只属于中断形状。
     const fresh = shaped.store.createTask({
-      groupId: h.groupId, employeeId: h.employeeId, workspaceDir: "w",
+      groupId: h.groupId, employeeId: h.employeeId, workspaceDir: h.dataDir,
       title: "从没开工", goal: "g", playbook: "free", acceptance: [], baseHead: "e".repeat(40),
     });
     const freshAbandon = service.handle(createInvoke("v3", "task.abandon", { taskId: fresh.id }));
@@ -1857,81 +1838,53 @@ test("票 10 task.detail 带中断判决：工单台详情据此渲染三选（c
   const h = await withCrashService("detail-verdict");
   try {
     const task = h.store.createTask({
-      groupId: h.groupId, employeeId: h.employeeId, workspaceDir: "w",
+      groupId: h.groupId, employeeId: h.employeeId, workspaceDir: h.dataDir,
       title: "崩溃的慢活", goal: "慢", playbook: "free", acceptance: [], baseHead: "d".repeat(40),
     });
-    const shaped = h.crash(task.id);
+    const shaped = h.crash(task.id, "codex");
+    const pointer = path.join(h.dataDir, "session.jsonl");
+    await writeFile(pointer, "[]", "utf8");
+    shaped.store.setEmployeeSessionFile({ employeeSessionId: shaped.employeeSessionId, sessionFile: pointer });
 
-    const { service } = h.buildService({ capabilities: () => ({ resumes: true }) });
+    const { service } = h.buildService();
     const detail = /** @type {any} */ (service.handle(createInvoke("u1", "task.detail", { taskId: task.id })).reply.payload);
     assert.deepEqual(detail.task.status, "open");
-    assert.equal(detail.interrupted.canResume, false, "指针 null → 只能重跑");
+    assert.equal(detail.interrupted.canResume, false, "旧引擎即使有指针也只能重跑");
     assert.ok(String(detail.interrupted.resumeHint).includes("重跑"));
 
-    // 对照：健康任务的 detail 不带中断判决。
-    const healthy = /** @type {any} */ (service.handle(createInvoke("u2", "task.detail", { taskId: task.id })).reply.payload);
-    void healthy;
+    const resumed = service.handle(createInvoke("u2", "task.resume", { taskId: task.id }));
+    assert.equal(resumed.reply.error?.code, "engine_not_resumable");
+    assert.equal(h.store.listTaskSessions(task.id).length, 1);
   } finally {
     await h.dispose();
   }
 });
 
-// — 票 a03: academy.* 信封形状（stub 门；真门在 test/academy-panel.test.mjs）—
-
-test("academy.* envelopes: snapshot no events, install/dispatch emit domain.changed, rejects stay plain {code,message}", async () => {
-  const dataDir = await mkdtemp(path.join(tmpdir(), "cubicle-service-academy-"));
-  const store = openStore({ dataDir });
-  const fakeAcademy = {
-    async probe() {
-      return { available: true, version: "0.2.8", reason: null };
-    },
-    async snapshot() {
-      return { readOnly: false, rows: [{ resourceKey: "d:demo/hello" }] };
-    },
-    async install(/** @type {unknown} */ payload) {
-      const record = /** @type {{ targetName?: string }} */ (payload ?? {});
-      return { ok: /** @type {const} */ (true), echo: `installed into ${record.targetName}`, snapshot: { rows: [] } };
-    },
-    async dispatch(/** @type {unknown} */ payload) {
-      const record = /** @type {{ confirmed?: boolean }} */ (payload ?? {});
-      if (record.confirmed !== true) throw appError("academy_remote_unconfirmed", "远端来源：第一次下发要确认一次");
-      return { ok: /** @type {const} */ (true), echo: "demo → editor", snapshot: { rows: [] } };
-    },
-  };
-  const service = createService({
-    store,
-    hostInfo: { pid: 4242, startedAt: "2026-11-17T09:00:00.000Z" },
-    academy: fakeAcademy,
-  });
+test("native Academy reads emit no events and confirmed mutations emit domain.changed", async () => {
+  const { service, dispose } = await withService("academy-verbs", true);
+  const invoke = (/** @type {string} */ method, /** @type {Record<string, unknown>} */ payload = {}) =>
+    service.handleEnvelope(createInvoke("academy-verbs", method, payload));
   try {
-    const snap = await service.handleEnvelope(createInvoke("a1", "academy.snapshot", {}));
+    const snap = await invoke("academy.snapshot");
     assert.equal(snap.reply.ok, true);
-    assert.equal(/** @type {any} */ (snap.reply.payload).rows.length, 1);
     assert.deepEqual(snap.events, []);
-
-    const inst = await service.handleEnvelope(createInvoke("a2", "academy.install", { source: "C:\\src", target: "domain", targetName: "demo" }));
-    assert.equal(inst.reply.ok, true);
-    assert.equal(/** @type {any} */ (inst.reply.payload).echo, "installed into demo");
-    assert.equal(inst.events.length, 1);
-    assert.equal(inst.events[0].topic, "domain.changed");
-    assert.equal(/** @type {any} */ (inst.events[0].payload).reason, "academy.install");
-
-    // 未确认的远端下发：错误信封保持纯对象 { code, message }（contextBridge 规矩）。
-    const denied = await service.handleEnvelope(createInvoke("a3", "academy.dispatch", { domain: "demo", roles: ["editor"] }));
-    assert.equal(denied.reply.ok, false);
-    assert.equal(/** @type {any} */ (denied.reply.error).code, "academy_remote_unconfirmed");
-    assert.equal(typeof /** @type {any} */ (denied.reply.error).message, "string");
-
-    const acked = await service.handleEnvelope(createInvoke("a4", "academy.dispatch", { domain: "demo", roles: ["editor"], confirmed: true }));
-    assert.equal(acked.reply.ok, true);
-
-    // 没接学院门的宿主诚实报错，不是 unknown_method（方法存在）。
-    const bare = createService({ store, hostInfo: { pid: 4242, startedAt: "2026-11-17T09:00:00.000Z" } });
-    const missing = await bare.handleEnvelope(createInvoke("a5", "academy.snapshot", {}));
-    assert.equal(missing.reply.ok, false);
-    assert.equal(/** @type {any} */ (missing.reply.error).code, "academy_unavailable");
+    const refreshed = await invoke("academy.refresh");
+    assert.equal(refreshed.reply.ok, true);
+    assert.deepEqual(refreshed.events, []);
+    const { resources } = /** @type {any} */ (refreshed.reply.payload);
+    const skill = resources.find((/** @type {{kind: string}} */ row) => row.kind === "skill");
+    const denied = await invoke("academy.install", skill);
+    assert.equal(denied.reply.error?.code, "academy_resource_unconfirmed");
+    assert.equal(typeof denied.reply.error?.message, "string");
+    assert.deepEqual(Object.keys(denied.reply.error ?? {}).sort(), ["code", "message"]);
+    assert.deepEqual(denied.events, []);
+    const installed = await invoke("academy.install", { ...skill, confirmed: true });
+    assert.equal(installed.reply.ok, true);
+    assert.deepEqual(installed.events.map(({ topic, payload }) => [topic, payload]), [["domain.changed", { reason: "academy.install" }]]);
+    const saved = await invoke("academy.role.save", { key: "reviewer", name: "Reviewer", resources: [skill] });
+    assert.equal(saved.reply.ok, true);
+    assert.deepEqual(saved.events.map(({ topic, payload }) => [topic, payload]), [["domain.changed", { reason: "academy.role.save", roleKey: "reviewer" }]]);
   } finally {
-    store.close();
-    await rm(dataDir, { recursive: true, force: true });
+    await dispose();
   }
 });
