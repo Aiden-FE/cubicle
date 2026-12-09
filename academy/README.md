@@ -5,6 +5,7 @@
 ## 目录格式
 
 - [catalog.json](catalog.json) 的 `schemaVersion` 为 `1`。每个资源有 `kind`、`id`、`version`、`name`、`description`、`url`、`sha256`，插件另有 `pi`。下载地址采用 `https://raw.githubusercontent.com/Aiden-FE/cubicle/main/academy/resources/<kind>/<id>/<version>.json`。
+- `requirements` 是可选的运行依赖说明，每项包含 `kind`、`name` 和可选的 `detail`。`kind` 支持 `cli`、`runtime`、`credential`、`service`、`host`。例如，MCP 的 `credential` 项写环境变量的名字，具体值由用户设置。安装只保存资源文件，运行依赖由用户准备。
 - ID 用小写 ASCII 字母、数字和 `-` 或 `_`。版本用完整稳定版本 `MAJOR.MINOR.PATCH`。按下载包的原始 UTF-8 字节计算小写 SHA-256。发布新版时新增版本路径和独立清单条目，原版本文件保持原来的字节。
 - 资源包为 UTF-8 JSON，包含 `schemaVersion: 1`、`kind`、`id` 和 `version`。以下字段因类型而异。
 
@@ -19,4 +20,22 @@
 
 GitHub MCP 示例使用 GitHub 的远程服务。`GITHUB_MCP_AUTHORIZATION` 需包含该服务预期的完整 `Authorization` 值，由启动 Cubicle 的环境提供。
 
-发布前用 `node --test test/academy-native.test.mjs` 验证清单、资源包及引用。
+## 首批 Neo 资源
+
+盘点覆盖 Neo 的默认角色、其他角色及领域库入口，共发现 46 份不同的 `SKILL.md`。当前 Neo 安装的领域库为空，角色目录及其已物化目录中也没有 MCP 配置。目录原有的 GitHub MCP 示例继续使用公开端点，凭据通过环境变量提供。
+
+- 技能包以 Neo 已安装的技能名选取上游资源。每包保存固定 Git 提交的源码链接和许可证。与该提交内容一致的本地文件可直接使用。其余文件取该提交的公开版本，保留配套模板、脚本、引用文件和许可证。包里保留原技能名 `prototype`，清单使用可用的资源 ID `prototype-workflow`。
+- `find-skills` 来自 Vercel 的 MIT 仓库。开发角色的公开技能来自 Matt Pocock 的 MIT 仓库。`skill-creator`、`docx`、`pdf`、`pptx`、`xlsx` 的包保留 Anthropic 上游自带的 Apache-2.0 许可证。
+- `web-design-engineer` 的可发布来源和许可证未能核实。另有一项私有角色技能缺少可核实的公开来源和再分发许可。这两项暂不发布。
+
+运行脚本前按资源的 `requirements` 准备相应依赖。内置 Git 可用于工单工作区。文档类脚本仍使用员工工具能访问的 Python、Node.js 或办公工具。标注外部宿主的功能需要该宿主或具备等效能力的环境。
+
+## 首批 npm 扩展
+
+| 扩展 | 上游版本 | Cubicle 中的用法 |
+| --- | --- | --- |
+| `npm:pi-hermes-memory` | `0.11.0` | 分配给角色后，记忆和会话索引保存在各员工的私有目录。SQLite 使用 Cubicle 内置运行时。终端斜线命令和独立 pi 子进程回退属于上游 CLI 功能。 |
+| `npm:@injaneity/pi-computer-use` | `0.5.1` | 使用随资源包提供的桌面助手。Windows 需要交互式桌面，macOS 14+ 需要辅助功能和屏幕录制权限。 |
+| `npm:pi-web-access` | `0.48.0` | 默认搜索使用 Exa MCP，需要联网。可按所选服务提供凭据。浏览器 Cookie 功能需要显式配置。 |
+
+发布前用 `node --test test/academy-native.test.mjs test/pi-adapter.test.mjs` 验证清单、全部资源包，以及三个扩展在 pi 员工会话中的加载与关闭。

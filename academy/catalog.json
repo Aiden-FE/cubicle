@@ -27,7 +27,19 @@
       "sha256": "bda99082bb1675604cf4f8e7a955fc510b22acede349be2fed989c94b1017a93",
       "name": "GitHub MCP",
       "description": "连接 GitHub MCP 服务，需设置 GITHUB_MCP_AUTHORIZATION 环境变量。",
-      "url": "https://raw.githubusercontent.com/Aiden-FE/cubicle/main/academy/resources/mcp/github/1.0.0.json"
+      "url": "https://raw.githubusercontent.com/Aiden-FE/cubicle/main/academy/resources/mcp/github/1.0.0.json",
+      "requirements": [
+        {
+          "kind": "service",
+          "name": "GitHub remote MCP",
+          "detail": "Reachability to https://api.githubcopilot.com/mcp/."
+        },
+        {
+          "kind": "credential",
+          "name": "GITHUB_MCP_AUTHORIZATION",
+          "detail": "Set the full Authorization header value in the environment that starts Cubicle."
+        }
+      ]
     },
     {
       "kind": "role",
@@ -37,6 +49,781 @@
       "name": "工单审查员",
       "description": "依赖代码审查技能与工单工作区位置插件。",
       "url": "https://raw.githubusercontent.com/Aiden-FE/cubicle/main/academy/resources/role/worktree-reviewer/1.0.0.json"
+    },
+    {
+      "kind": "skill",
+      "id": "ask-matt",
+      "version": "1.0.0",
+      "sha256": "5cb5bb6fcf7b104517504d60950b87ab7b8bd296279b9076d1415a8abbc5475f",
+      "name": "ask-matt",
+      "description": "Ask which skill or flow fits your situation. A router over the skills in this repo.",
+      "url": "https://raw.githubusercontent.com/Aiden-FE/cubicle/main/academy/resources/skill/ask-matt/1.0.0.json",
+      "requirements": [
+        {
+          "kind": "host",
+          "name": "Supported agent shell",
+          "detail": "The extension uses the upstream advisor and host-specific handoff commands."
+        },
+        {
+          "kind": "cli",
+          "name": "Bash",
+          "detail": "Required for the supplied shell helper."
+        }
+      ]
+    },
+    {
+      "kind": "skill",
+      "id": "chief-of-staff",
+      "version": "1.0.0",
+      "sha256": "847fc55f8ef161d59c572c50660e63bdafd8486c84a0b4aa58b3ff11793c46d9",
+      "name": "chief-of-staff",
+      "description": "Delegate the work to fresh subagents and remember what it taught you in a dated wiki, so the next session picks up the thread.",
+      "url": "https://raw.githubusercontent.com/Aiden-FE/cubicle/main/academy/resources/skill/chief-of-staff/1.0.0.json"
+    },
+    {
+      "kind": "skill",
+      "id": "claude-handoff",
+      "version": "1.0.0",
+      "sha256": "dd5db3165bfb00827fed2449315c71d1a5fad841aaa924831fa9160dd7658345",
+      "name": "claude-handoff",
+      "description": "Hand the current conversation off to a fresh background agent that picks up the work immediately.",
+      "url": "https://raw.githubusercontent.com/Aiden-FE/cubicle/main/academy/resources/skill/claude-handoff/1.0.0.json",
+      "requirements": [
+        {
+          "kind": "host",
+          "name": "Claude Code",
+          "detail": "Required for workflows that call Claude Code tools or use its hooks."
+        }
+      ]
+    },
+    {
+      "kind": "skill",
+      "id": "code-review",
+      "version": "1.0.0",
+      "sha256": "eb5880c283bb8086ec250bd939d62f81090cf1d16d925b5ac509bfc174ca3ddb",
+      "name": "code-review",
+      "description": "Review the changes since a fixed point (commit, branch, tag, or merge-base) along two axes: Standards (does the code follow this repo's documented coding standards?) and Spec (does the code match what the originating issue/spec asked for?). Runs both reviews in parallel sub-agents and reports them side by side. Use when the user wants to review a branch, a PR, work-in-progress changes, or asks to \"review since X\".",
+      "url": "https://raw.githubusercontent.com/Aiden-FE/cubicle/main/academy/resources/skill/code-review/1.0.0.json",
+      "requirements": [
+        {
+          "kind": "cli",
+          "name": "Git",
+          "detail": "Cubicle supplies Git for employee worktrees."
+        },
+        {
+          "kind": "host",
+          "name": "Agent delegation",
+          "detail": "Requires a host that supports subagent review or the equivalent workflow."
+        }
+      ]
+    },
+    {
+      "kind": "skill",
+      "id": "codebase-design",
+      "version": "1.0.0",
+      "sha256": "4b5eafc9ab077b02fa0b2f0ff436085380a4ef4db5f994d003879bfb1959000b",
+      "name": "codebase-design",
+      "description": "Shared vocabulary for designing deep modules. Use when the user wants to design or improve a module's interface, find deepening opportunities, decide where a seam goes, make code more testable or AI-navigable, or when another skill needs the deep-module vocabulary.",
+      "url": "https://raw.githubusercontent.com/Aiden-FE/cubicle/main/academy/resources/skill/codebase-design/1.0.0.json"
+    },
+    {
+      "kind": "skill",
+      "id": "diagnosing-bugs",
+      "version": "1.0.0",
+      "sha256": "d0463c644bb7fbdf340faa6733abafc4f9486e0ef51ccf2575907808ec24f71f",
+      "name": "diagnosing-bugs",
+      "description": "Diagnosis loop for hard bugs and performance regressions. Use when the user says \"diagnose\"/\"debug this\", or reports something broken/throwing/failing/slow.",
+      "url": "https://raw.githubusercontent.com/Aiden-FE/cubicle/main/academy/resources/skill/diagnosing-bugs/1.0.0.json",
+      "requirements": [
+        {
+          "kind": "cli",
+          "name": "Bash",
+          "detail": "Required for the supplied shell helper."
+        },
+        {
+          "kind": "cli",
+          "name": "Git",
+          "detail": "Cubicle supplies Git for employee worktrees."
+        }
+      ]
+    },
+    {
+      "kind": "skill",
+      "id": "docx",
+      "version": "1.0.0",
+      "sha256": "d07929d057e23ef538e3329681b3daa8ac37c0e909d4fef8fb44502653597f60",
+      "name": "docx",
+      "description": "Use this skill whenever the user wants to create, read, edit, or manipulate Word documents (.docx files) or Word templates (.dotx files). Triggers include: any mention of 'Word doc', 'word document', '.docx', '.dotx', or requests to produce professional documents with formatting like tables of contents, headings, page numbers, or letterheads. Also use when extracting or reorganizing content from .docx or .dotx files, inserting or replacing images in documents, performing find-and-replace in Word files, working with tracked changes or comments, or converting content into a polished Word document. If the user asks for a 'report', 'memo', 'letter', 'template', or similar deliverable as a Word or .docx file, use this skill. Do NOT use for PDFs, spreadsheets, Google Docs, or general coding tasks unrelated to document generation.",
+      "url": "https://raw.githubusercontent.com/Aiden-FE/cubicle/main/academy/resources/skill/docx/1.0.0.json",
+      "requirements": [
+        {
+          "kind": "runtime",
+          "name": "Python 3",
+          "detail": "Available to the employee shell."
+        },
+        {
+          "kind": "cli",
+          "name": "LibreOffice",
+          "detail": "Required for the document conversion, rendering or recalculation paths."
+        },
+        {
+          "kind": "cli",
+          "name": "Pandoc",
+          "detail": "Used for text extraction."
+        },
+        {
+          "kind": "cli",
+          "name": "Poppler",
+          "detail": "Used to render converted PDFs."
+        },
+        {
+          "kind": "cli",
+          "name": "docx-js",
+          "detail": "Install the npm package `docx` for JavaScript document creation."
+        },
+        {
+          "kind": "runtime",
+          "name": "Python packages",
+          "detail": "Install defusedxml and Pillow for the applicable document helpers."
+        }
+      ]
+    },
+    {
+      "kind": "skill",
+      "id": "domain-modeling",
+      "version": "1.0.0",
+      "sha256": "08bbc745c3d9df80f6803a5e9d456a108aaff9b489103865eb64eafcae772e74",
+      "name": "domain-modeling",
+      "description": "Build and sharpen a project's domain model. Use when discussing codebase terminology, writing or editing a GLOSSARY.md, or recording or editing an ADR.",
+      "url": "https://raw.githubusercontent.com/Aiden-FE/cubicle/main/academy/resources/skill/domain-modeling/1.0.0.json"
+    },
+    {
+      "kind": "skill",
+      "id": "find-skills",
+      "version": "1.0.0",
+      "sha256": "bd5c7088213f826e5e8b2f444181ffbad286902cc4dda3e313d148203bb6431d",
+      "name": "find-skills",
+      "description": "Helps users discover and install agent skills when they ask questions like \"how do I do X\", \"find a skill for X\", \"is there a skill that can...\", or express interest in extending capabilities. This skill should be used when the user is looking for functionality that might exist as an installable skill.",
+      "url": "https://raw.githubusercontent.com/Aiden-FE/cubicle/main/academy/resources/skill/find-skills/1.0.0.json",
+      "requirements": [
+        {
+          "kind": "runtime",
+          "name": "Node.js and npm",
+          "detail": "Available to the employee shell."
+        },
+        {
+          "kind": "service",
+          "name": "skills.sh and npm registry",
+          "detail": "Skill discovery and installation require network access."
+        }
+      ]
+    },
+    {
+      "kind": "skill",
+      "id": "git-guardrails-claude-code",
+      "version": "1.0.0",
+      "sha256": "8dca7cd1842696c34bbf74fb8f89a5f5d249384b9eaab7d8d9e204c93ffd3931",
+      "name": "git-guardrails-claude-code",
+      "description": "Set up Claude Code hooks to block dangerous git commands (push, reset --hard, clean, branch -D, etc.) before they execute. Use when user wants to prevent destructive git operations, add git safety hooks, or block git push/reset in Claude Code.",
+      "url": "https://raw.githubusercontent.com/Aiden-FE/cubicle/main/academy/resources/skill/git-guardrails-claude-code/1.0.0.json",
+      "requirements": [
+        {
+          "kind": "host",
+          "name": "Claude Code",
+          "detail": "Required for workflows that call Claude Code tools or use its hooks."
+        },
+        {
+          "kind": "cli",
+          "name": "Bash",
+          "detail": "Required for the supplied shell helper."
+        },
+        {
+          "kind": "cli",
+          "name": "Git",
+          "detail": "Cubicle supplies Git for employee worktrees."
+        }
+      ]
+    },
+    {
+      "kind": "skill",
+      "id": "grill-me",
+      "version": "1.0.0",
+      "sha256": "29bc17e830bad6f3166278f1457ab25336cd1f0d361cb96a3d91e98e40501dab",
+      "name": "grill-me",
+      "description": "A relentless interview to sharpen a plan or design.",
+      "url": "https://raw.githubusercontent.com/Aiden-FE/cubicle/main/academy/resources/skill/grill-me/1.0.0.json",
+      "requirements": [
+        {
+          "kind": "host",
+          "name": "Skill invocation",
+          "detail": "Load the grilling skill in the current host before using this shortcut."
+        }
+      ]
+    },
+    {
+      "kind": "skill",
+      "id": "grill-with-docs",
+      "version": "1.0.0",
+      "sha256": "5b5097c37bfb1787c7bf6128d9c880b022ea64a0916ba3152af7b7b51a75925d",
+      "name": "grill-with-docs",
+      "description": "A relentless interview to sharpen a plan or design, which also creates docs (ADR's and glossary) as we go.",
+      "url": "https://raw.githubusercontent.com/Aiden-FE/cubicle/main/academy/resources/skill/grill-with-docs/1.0.0.json",
+      "requirements": [
+        {
+          "kind": "host",
+          "name": "Skill invocation",
+          "detail": "Requires the grading and documentation workflow described by the upstream skill."
+        }
+      ]
+    },
+    {
+      "kind": "skill",
+      "id": "grilling",
+      "version": "1.0.0",
+      "sha256": "6497e0da8989c32bef8aeb066ddd3e1a34a8b0d8c00d8a9d8f6e52fb329b5a4e",
+      "name": "grilling",
+      "description": "Grill the user relentlessly about a plan, decision, or idea. Use when the user wants to stress-test their thinking, or uses any 'grill' trigger phrases.",
+      "url": "https://raw.githubusercontent.com/Aiden-FE/cubicle/main/academy/resources/skill/grilling/1.0.0.json"
+    },
+    {
+      "kind": "skill",
+      "id": "handoff",
+      "version": "1.0.0",
+      "sha256": "170455c82e895b372f12c21ecf6d8daf87550c40fa057daa08704791c07f603a",
+      "name": "handoff",
+      "description": "Compact the current conversation into a handoff document for another agent to pick up.",
+      "url": "https://raw.githubusercontent.com/Aiden-FE/cubicle/main/academy/resources/skill/handoff/1.0.0.json"
+    },
+    {
+      "kind": "skill",
+      "id": "implement",
+      "version": "1.0.0",
+      "sha256": "437adb45f1dcc4255ed3281fa9bfd5a89111e5e836ba60d0a175aecdbece4b35",
+      "name": "implement",
+      "description": "Implement a piece of work based on a spec or set of tickets.",
+      "url": "https://raw.githubusercontent.com/Aiden-FE/cubicle/main/academy/resources/skill/implement/1.0.0.json"
+    },
+    {
+      "kind": "skill",
+      "id": "implement-spec",
+      "version": "1.0.0",
+      "sha256": "dae365fd2401a6b31d573c9579414a4b37695579a112567cc3de98edeb1fb0bd",
+      "name": "implement-spec",
+      "description": "Implement the result of /to-spec and /to-tickets in code.",
+      "url": "https://raw.githubusercontent.com/Aiden-FE/cubicle/main/academy/resources/skill/implement-spec/1.0.0.json"
+    },
+    {
+      "kind": "skill",
+      "id": "improve-codebase-architecture",
+      "version": "1.0.0",
+      "sha256": "6d87caa79b47efd4fd5cedc2873dedb00f5b7b65dd2d46d41d40728538230808",
+      "name": "improve-codebase-architecture",
+      "description": "Scan a codebase for deepening opportunities, present them as a visual HTML report, then grill through whichever one you pick.",
+      "url": "https://raw.githubusercontent.com/Aiden-FE/cubicle/main/academy/resources/skill/improve-codebase-architecture/1.0.0.json",
+      "requirements": [
+        {
+          "kind": "cli",
+          "name": "Git",
+          "detail": "Cubicle supplies Git for employee worktrees."
+        },
+        {
+          "kind": "host",
+          "name": "Agent delegation",
+          "detail": "Requires a host that supports subagent review or the equivalent workflow."
+        }
+      ]
+    },
+    {
+      "kind": "skill",
+      "id": "loop-me",
+      "version": "1.0.0",
+      "sha256": "9df95b0fc8313cebf19db0651de63a3ba1c252783dd6fdf412d11b57625218bc",
+      "name": "loop-me",
+      "description": "Grill me about specs for the workflows I want to build, within this workspace.",
+      "url": "https://raw.githubusercontent.com/Aiden-FE/cubicle/main/academy/resources/skill/loop-me/1.0.0.json"
+    },
+    {
+      "kind": "skill",
+      "id": "migrate-to-shoehorn",
+      "version": "1.0.0",
+      "sha256": "9275b38e7793de4c04196837e636c931a34014743b2fa0a204770d81dacdad1a",
+      "name": "migrate-to-shoehorn",
+      "description": "Migrate test files from `as` type assertions to @total-typescript/shoehorn. Use when user mentions shoehorn, wants to replace `as` in tests, or needs partial test data.",
+      "url": "https://raw.githubusercontent.com/Aiden-FE/cubicle/main/academy/resources/skill/migrate-to-shoehorn/1.0.0.json",
+      "requirements": [
+        {
+          "kind": "runtime",
+          "name": "Node.js and npm",
+          "detail": "Available to the employee shell."
+        }
+      ]
+    },
+    {
+      "kind": "skill",
+      "id": "pdf",
+      "version": "1.0.0",
+      "sha256": "1cca80c72a73f60be709eb2d51198fb7bf15e9e32585df3b6619ca07d70010a1",
+      "name": "pdf",
+      "description": "Use this skill whenever the user wants to do anything with PDF files. This includes reading or extracting text/tables from PDFs, combining or merging multiple PDFs into one, splitting PDFs apart, rotating pages, adding watermarks, creating new PDFs, filling PDF forms, encrypting/decrypting PDFs, extracting images, and OCR on scanned PDFs to make them searchable. If the user mentions a .pdf file or asks to produce one, use this skill.",
+      "url": "https://raw.githubusercontent.com/Aiden-FE/cubicle/main/academy/resources/skill/pdf/1.0.0.json",
+      "requirements": [
+        {
+          "kind": "runtime",
+          "name": "Python 3",
+          "detail": "Available to the employee shell."
+        },
+        {
+          "kind": "runtime",
+          "name": "Python packages",
+          "detail": "Install pypdf, pdfplumber, reportlab, or pypdfium2 as needed."
+        },
+        {
+          "kind": "cli",
+          "name": "Poppler and qpdf",
+          "detail": "Optional command-line alternatives for rendering, extraction and page operations."
+        }
+      ]
+    },
+    {
+      "kind": "skill",
+      "id": "pptx",
+      "version": "1.0.0",
+      "sha256": "6989c2b9b9b6e69d58d4f2f739e64c292f3cd0c5f5969275a47df518efce942b",
+      "name": "pptx",
+      "description": "Use this skill any time a .pptx or .potx file is involved in any way — as input, output, or both. This includes: creating slide decks, pitch decks, or presentations; reading, parsing, or extracting text from any .pptx or .potx file (even if the extracted content will be used elsewhere, like in an email or summary); editing, modifying, or updating existing presentations; combining or splitting slide files; working with templates (.potx), layouts, speaker notes, or comments. Trigger whenever the user mentions \"deck,\" \"slides,\" \"presentation,\" or references a .pptx or .potx filename, regardless of what they plan to do with the content afterward. If a .pptx or .potx file needs to be opened, created, or touched, use this skill.",
+      "url": "https://raw.githubusercontent.com/Aiden-FE/cubicle/main/academy/resources/skill/pptx/1.0.0.json",
+      "requirements": [
+        {
+          "kind": "runtime",
+          "name": "Python 3",
+          "detail": "Available to the employee shell."
+        },
+        {
+          "kind": "cli",
+          "name": "LibreOffice",
+          "detail": "Required for the document conversion, rendering or recalculation paths."
+        },
+        {
+          "kind": "cli",
+          "name": "Poppler",
+          "detail": "Used by the slide thumbnail workflow."
+        },
+        {
+          "kind": "runtime",
+          "name": "Python packages",
+          "detail": "Install defusedxml, Pillow and markitdown[pptx] for the applicable helpers."
+        },
+        {
+          "kind": "runtime",
+          "name": "Node.js and npm",
+          "detail": "Available to the employee shell."
+        },
+        {
+          "kind": "cli",
+          "name": "PptxGenJS",
+          "detail": "Required for JavaScript slide creation."
+        }
+      ]
+    },
+    {
+      "kind": "skill",
+      "id": "pr",
+      "version": "1.0.0",
+      "sha256": "08b63fa8ea16899ea01ba3d25ba7a05c0d297dc5758a2ad5e62a011ffa8fe04d",
+      "name": "pr",
+      "description": "Use when writing a PR body.",
+      "url": "https://raw.githubusercontent.com/Aiden-FE/cubicle/main/academy/resources/skill/pr/1.0.0.json",
+      "requirements": [
+        {
+          "kind": "cli",
+          "name": "Git",
+          "detail": "Cubicle supplies Git for employee worktrees."
+        }
+      ]
+    },
+    {
+      "kind": "skill",
+      "id": "research",
+      "version": "1.0.0",
+      "sha256": "e30e51eead9dc207244fd6eebe0a03fb20962be5d086e6b1faa0cdd159fefd44",
+      "name": "research",
+      "description": "Investigate a question against high-trust primary sources and capture the findings as a Markdown file in the repo. Use when the user wants a topic researched, docs or API facts gathered, or reading legwork delegated to a background agent.",
+      "url": "https://raw.githubusercontent.com/Aiden-FE/cubicle/main/academy/resources/skill/research/1.0.0.json",
+      "requirements": [
+        {
+          "kind": "host",
+          "name": "Web research access",
+          "detail": "Requires a web search or browsing tool and access to primary sources."
+        }
+      ]
+    },
+    {
+      "kind": "skill",
+      "id": "retro",
+      "version": "1.0.0",
+      "sha256": "516c1825467bd5267492b389b50a97c1b9cfd7323cabb17aeb530ac00fba2bab",
+      "name": "retro",
+      "description": "Conduct a retrospective on a coding session.",
+      "url": "https://raw.githubusercontent.com/Aiden-FE/cubicle/main/academy/resources/skill/retro/1.0.0.json",
+      "requirements": [
+        {
+          "kind": "host",
+          "name": "Conversation or session history",
+          "detail": "The skill expects access to the session notes it reviews."
+        }
+      ]
+    },
+    {
+      "kind": "skill",
+      "id": "scaffold-exercises",
+      "version": "1.0.0",
+      "sha256": "a05588c03a65d28d82676d396feb8a27515ef05df4d4317e35f84d33f61dc7d5",
+      "name": "scaffold-exercises",
+      "description": "Create exercise directory structures with sections, problems, solutions, and explainers that pass linting. Use when user wants to scaffold exercises, create exercise stubs, or set up a new course section.",
+      "url": "https://raw.githubusercontent.com/Aiden-FE/cubicle/main/academy/resources/skill/scaffold-exercises/1.0.0.json",
+      "requirements": [
+        {
+          "kind": "runtime",
+          "name": "Node.js and npm",
+          "detail": "Available to the employee shell."
+        },
+        {
+          "kind": "cli",
+          "name": "pnpm",
+          "detail": "Required for exercises whose project uses pnpm."
+        }
+      ]
+    },
+    {
+      "kind": "skill",
+      "id": "setup-matt-pocock-skills",
+      "version": "1.0.0",
+      "sha256": "f2af08f0191cb558f4fba435c1a7cafcf0db0d12b14f0a390bbb23186e84d81c",
+      "name": "setup-matt-pocock-skills",
+      "description": "Configure this repo for the engineering skills: set up its issue tracker, triage label vocabulary, and domain doc layout. Run once before first use of the other engineering skills.",
+      "url": "https://raw.githubusercontent.com/Aiden-FE/cubicle/main/academy/resources/skill/setup-matt-pocock-skills/1.0.0.json",
+      "requirements": [
+        {
+          "kind": "cli",
+          "name": "Git",
+          "detail": "Cubicle supplies Git for employee worktrees."
+        },
+        {
+          "kind": "cli",
+          "name": "GitHub CLI",
+          "detail": "Required for the GitHub issue-tracker workflow."
+        },
+        {
+          "kind": "host",
+          "name": "Project issue tracker",
+          "detail": "Provide the repository issue tracker instructions or handle ticket updates manually."
+        }
+      ]
+    },
+    {
+      "kind": "skill",
+      "id": "setup-pre-commit",
+      "version": "1.0.0",
+      "sha256": "0434c351c43362402213f7540d2705874b837ea324fa646eeb5d6e31fad5e8a0",
+      "name": "setup-pre-commit",
+      "description": "Set up Husky pre-commit hooks with lint-staged (Prettier), type checking, and tests in the current repo. Use when user wants to add pre-commit hooks, set up Husky, configure lint-staged, or add commit-time formatting/typechecking/testing.",
+      "url": "https://raw.githubusercontent.com/Aiden-FE/cubicle/main/academy/resources/skill/setup-pre-commit/1.0.0.json",
+      "requirements": [
+        {
+          "kind": "runtime",
+          "name": "Node.js and npm",
+          "detail": "Available to the employee shell."
+        },
+        {
+          "kind": "cli",
+          "name": "Git",
+          "detail": "Cubicle supplies Git for employee worktrees."
+        }
+      ]
+    },
+    {
+      "kind": "skill",
+      "id": "setup-ts-deep-modules",
+      "version": "1.0.0",
+      "sha256": "1a111910c192ea3d04129035b007aaaf677a37cd71df84f2a560b00af4737d91",
+      "name": "setup-ts-deep-modules",
+      "description": "Wire dependency-cruiser into a TypeScript repo so each package is a deep module, with implementation hidden in subfolders and reachable only through its entry-point files. User-invoked.",
+      "url": "https://raw.githubusercontent.com/Aiden-FE/cubicle/main/academy/resources/skill/setup-ts-deep-modules/1.0.0.json",
+      "requirements": [
+        {
+          "kind": "runtime",
+          "name": "Node.js and npm",
+          "detail": "Available to the employee shell."
+        }
+      ]
+    },
+    {
+      "kind": "skill",
+      "id": "skill-creator",
+      "version": "1.0.0",
+      "sha256": "9d9fb5c2b35f8038a97baa9af488c90d6a489bc4b46fc4a772b4654854d59c17",
+      "name": "skill-creator",
+      "description": "Create new skills, modify and improve existing skills, and measure skill performance. Use when users want to create a skill from scratch, edit, or optimize an existing skill, run evals to test a skill, benchmark skill performance with variance analysis, or optimize a skill's description for better triggering accuracy.",
+      "url": "https://raw.githubusercontent.com/Aiden-FE/cubicle/main/academy/resources/skill/skill-creator/1.0.0.json",
+      "requirements": [
+        {
+          "kind": "runtime",
+          "name": "Python 3",
+          "detail": "Available to the employee shell."
+        },
+        {
+          "kind": "host",
+          "name": "Skill-enabled test sessions",
+          "detail": "Full evaluation workflows use Claude Code. Skill packaging and editing also work independently."
+        },
+        {
+          "kind": "cli",
+          "name": "Claude Code CLI",
+          "detail": "Required for automated trigger evaluation and description optimization."
+        }
+      ]
+    },
+    {
+      "kind": "skill",
+      "id": "tdd",
+      "version": "1.0.0",
+      "sha256": "65f714ae4fbb06b5e4074dc5703bbd5f32cedefd1a73f8d561c81452da88004f",
+      "name": "tdd",
+      "description": "Test-driven development. Use when the user wants to build features or fix bugs test-first, mentions \"red-green-refactor\", or wants integration tests.",
+      "url": "https://raw.githubusercontent.com/Aiden-FE/cubicle/main/academy/resources/skill/tdd/1.0.0.json",
+      "requirements": [
+        {
+          "kind": "host",
+          "name": "Project test runner",
+          "detail": "Install and run the project’s tests."
+        }
+      ]
+    },
+    {
+      "kind": "skill",
+      "id": "teach",
+      "version": "1.0.0",
+      "sha256": "d8422bced2db29e21e8cc08a771a099861e59e64761aa4cfaa05e41915bfd785",
+      "name": "teach",
+      "description": "Teach the user a new skill or concept, within this workspace.",
+      "url": "https://raw.githubusercontent.com/Aiden-FE/cubicle/main/academy/resources/skill/teach/1.0.0.json"
+    },
+    {
+      "kind": "skill",
+      "id": "to-questionnaire",
+      "version": "1.0.0",
+      "sha256": "e145c43daf9a36da67ab26e740930d8904697870a98ad6faca6cad409a77fdf9",
+      "name": "to-questionnaire",
+      "description": "Turn a decision you can't fully answer into a questionnaire for someone else to fill in.",
+      "url": "https://raw.githubusercontent.com/Aiden-FE/cubicle/main/academy/resources/skill/to-questionnaire/1.0.0.json"
+    },
+    {
+      "kind": "skill",
+      "id": "to-spec",
+      "version": "1.0.0",
+      "sha256": "b6330898f83885fa40578b982b1842bc3410051c0770eb7694bce483fee616ae",
+      "name": "to-spec",
+      "description": "Turn the current conversation into a spec and publish it to the project issue tracker: no interview, just synthesis of what you've already discussed.",
+      "url": "https://raw.githubusercontent.com/Aiden-FE/cubicle/main/academy/resources/skill/to-spec/1.0.0.json",
+      "requirements": [
+        {
+          "kind": "host",
+          "name": "Project issue tracker",
+          "detail": "Provide the repository issue tracker instructions or handle ticket updates manually."
+        }
+      ]
+    },
+    {
+      "kind": "skill",
+      "id": "to-tickets",
+      "version": "1.0.0",
+      "sha256": "0681c16301a600b5e7f0497cd31478b79fbc183c7cfaf4fe731ffcef56e53163",
+      "name": "to-tickets",
+      "description": "Break a plan, spec, or the current conversation into a set of tracer-bullet tickets, each declaring its blocking edges, published to the configured tracker (edges as text in one file per ticket locally, or native blocking links on a real tracker).",
+      "url": "https://raw.githubusercontent.com/Aiden-FE/cubicle/main/academy/resources/skill/to-tickets/1.0.0.json",
+      "requirements": [
+        {
+          "kind": "host",
+          "name": "Project issue tracker",
+          "detail": "Provide the repository issue tracker instructions or handle ticket updates manually."
+        }
+      ]
+    },
+    {
+      "kind": "skill",
+      "id": "triage",
+      "version": "1.0.0",
+      "sha256": "513aa87986a6a7f8566ad30ea74845fc5d752dfcf35b4d70b69b9af2fdc68035",
+      "name": "triage",
+      "description": "Move issues and external PRs through a state machine of triage roles, categorise, verify, grill if needed, and write agent-ready briefs.",
+      "url": "https://raw.githubusercontent.com/Aiden-FE/cubicle/main/academy/resources/skill/triage/1.0.0.json",
+      "requirements": [
+        {
+          "kind": "host",
+          "name": "Project issue tracker",
+          "detail": "Provide the repository issue tracker instructions or handle ticket updates manually."
+        },
+        {
+          "kind": "cli",
+          "name": "GitHub CLI",
+          "detail": "Required for the GitHub workflow."
+        }
+      ]
+    },
+    {
+      "kind": "skill",
+      "id": "wait-what",
+      "version": "1.0.0",
+      "sha256": "83887b9627af7d083118a8ff6c2395849af7f834fd31333f56899fea3cdba74c",
+      "name": "wait-what",
+      "description": "Stop. That last message did not land: re-pitch it.",
+      "url": "https://raw.githubusercontent.com/Aiden-FE/cubicle/main/academy/resources/skill/wait-what/1.0.0.json"
+    },
+    {
+      "kind": "skill",
+      "id": "wayfinder",
+      "version": "1.0.0",
+      "sha256": "a56bfc21cf3587989ea0b11e4c9bf7236e59677a21a717e41a4d9cb6093857d9",
+      "name": "wayfinder",
+      "description": "Plan a huge chunk of work (more than one agent session can hold) as a shared map of decision tickets on your issue tracker, and resolve them one at a time until the way to the destination is clear.",
+      "url": "https://raw.githubusercontent.com/Aiden-FE/cubicle/main/academy/resources/skill/wayfinder/1.0.0.json"
+    },
+    {
+      "kind": "skill",
+      "id": "wizard",
+      "version": "1.0.0",
+      "sha256": "a0aa93323a8873973aa8570b4eec9536443dd27db3a1efb4f89c57faabec174e",
+      "name": "wizard",
+      "description": "Generate an interactive bash wizard that walks a human through steps only they can perform. Use when provisioning infrastructure, setting up credentials or CI secrets, walking an unfamiliar third-party dashboard, or running a one-off migration or cutover. Don't invoke this for steps the agent can perform itself.",
+      "url": "https://raw.githubusercontent.com/Aiden-FE/cubicle/main/academy/resources/skill/wizard/1.0.0.json",
+      "requirements": [
+        {
+          "kind": "cli",
+          "name": "Bash",
+          "detail": "Required for the supplied shell helper."
+        }
+      ]
+    },
+    {
+      "kind": "skill",
+      "id": "writing-beats",
+      "version": "1.0.0",
+      "sha256": "4ec5c97f3541d02495ab7de88fe9493b923b425a329072b03170c6b58f4b7ed4",
+      "name": "writing-beats",
+      "description": "Writing, exploit; assemble raw material into a journey of beats, grounding each term before a beat leans on it.",
+      "url": "https://raw.githubusercontent.com/Aiden-FE/cubicle/main/academy/resources/skill/writing-beats/1.0.0.json"
+    },
+    {
+      "kind": "skill",
+      "id": "writing-for-agents",
+      "version": "1.0.0",
+      "sha256": "1b2f3085356e6c3e140a7435f3b93839873c7f5626061601b1499c418fa9c9f8",
+      "name": "writing-for-agents",
+      "description": "Writing documents for agents. Use when creating or editing skills, or modifying AGENTS.md or CLAUDE.md.",
+      "url": "https://raw.githubusercontent.com/Aiden-FE/cubicle/main/academy/resources/skill/writing-for-agents/1.0.0.json"
+    },
+    {
+      "kind": "skill",
+      "id": "writing-fragments",
+      "version": "1.0.0",
+      "sha256": "083cd88c7adde5a250a3f3db214cd47785405c03c1e7a7ba8fd7dea22f549dbd",
+      "name": "writing-fragments",
+      "description": "Writing, explore: mine raw fragments, no structure yet.",
+      "url": "https://raw.githubusercontent.com/Aiden-FE/cubicle/main/academy/resources/skill/writing-fragments/1.0.0.json"
+    },
+    {
+      "kind": "skill",
+      "id": "writing-shape",
+      "version": "1.0.0",
+      "sha256": "e295977ed4fd395bb10f54e750ca2c14c58681456a6bccb30e3c8f27c082b95d",
+      "name": "writing-shape",
+      "description": "Writing, exploit: shape raw material into an article, paragraph by paragraph.",
+      "url": "https://raw.githubusercontent.com/Aiden-FE/cubicle/main/academy/resources/skill/writing-shape/1.0.0.json"
+    },
+    {
+      "kind": "skill",
+      "id": "xlsx",
+      "version": "1.0.0",
+      "sha256": "ab7cf8ffdaa34b95c9f30836724d9cf51c2b7f3552a77330da9662848bb03012",
+      "name": "xlsx",
+      "description": "Use this skill any time a spreadsheet file is the primary input or output. This means any task where the user wants to: open, read, edit, or fix an existing .xlsx, .xlsm, .xltx, .csv, or .tsv file (e.g., adding columns, computing formulas, formatting, charting, cleaning messy data); create a new spreadsheet from scratch or from other data sources; or convert between tabular file formats. Trigger especially when the user references a spreadsheet file by name or path — even casually (like \"the xlsx in my downloads\") — and wants something done to it or produced from it. Also trigger for cleaning or restructuring messy tabular data files (malformed rows, misplaced headers, junk data) into proper spreadsheets. The deliverable must be a spreadsheet file. Do NOT trigger when the primary deliverable is a Word document, HTML report, standalone Python script, database pipeline, or Google Sheets API integration, even if tabular data is involved.",
+      "url": "https://raw.githubusercontent.com/Aiden-FE/cubicle/main/academy/resources/skill/xlsx/1.0.0.json",
+      "requirements": [
+        {
+          "kind": "runtime",
+          "name": "Python 3",
+          "detail": "Available to the employee shell."
+        },
+        {
+          "kind": "cli",
+          "name": "LibreOffice",
+          "detail": "Required for the document conversion, rendering or recalculation paths."
+        },
+        {
+          "kind": "runtime",
+          "name": "Python packages",
+          "detail": "Install openpyxl and pandas for the applicable spreadsheet workflows."
+        }
+      ]
+    },
+    {
+      "kind": "skill",
+      "id": "prototype-workflow",
+      "version": "1.0.0",
+      "sha256": "ad6bc328a138d5c3110edfb58cb5316e80a4295ce4368a8ac8d8cc8716c89822",
+      "name": "prototype",
+      "description": "Build a throwaway prototype to answer a design question. Use when the user wants to sanity-check whether a state model or logic feels right, or explore what a UI should look like.",
+      "url": "https://raw.githubusercontent.com/Aiden-FE/cubicle/main/academy/resources/skill/prototype-workflow/1.0.0.json",
+      "requirements": [
+        {
+          "kind": "host",
+          "name": "Project dev tools",
+          "detail": "Use the project runtime and package manager when building the prototype."
+        }
+      ]
+    },
+    {
+      "kind": "plugin",
+      "id": "pi-hermes-memory",
+      "version": "0.11.0",
+      "sha256": "6fd03d0739d24869cbc4d49601999b878779eb6c82c6d53b6a1c349d2939aae5",
+      "pi": ">=1.8.0 <2.0.0",
+      "name": "Hermes Memory",
+      "description": "源自 npm:pi-hermes-memory。为员工保存和检索长期记忆与会话历史。",
+      "url": "https://raw.githubusercontent.com/Aiden-FE/cubicle/main/academy/resources/plugin/pi-hermes-memory/0.11.0.json",
+      "requirements": [
+        { "kind": "host", "name": "支持员工独立插件目录的 Cubicle 版本", "detail": "会话索引和记忆按员工存放。终端斜线命令和独立 pi 子进程回退仅适用于上游 CLI。" },
+        { "kind": "runtime", "name": "Cubicle 内置 Node.js / SQLite", "detail": "安装包内置 Node.js 与 SQLite。" }
+      ]
+    },
+    {
+      "kind": "plugin",
+      "id": "pi-computer-use",
+      "version": "0.5.1",
+      "sha256": "259f12a2b59443d093cd2afd6fbccca674e00946d0e2667053daab2a2a13d865",
+      "pi": ">=1.8.0 <2.0.0",
+      "name": "Computer Use",
+      "description": "源自 npm:@injaneity/pi-computer-use。通过原生桌面助手查看窗口并与桌面应用交互。",
+      "url": "https://raw.githubusercontent.com/Aiden-FE/cubicle/main/academy/resources/plugin/pi-computer-use/0.5.1.json",
+      "requirements": [
+        { "kind": "host", "name": "Windows x64 交互式桌面", "detail": "需在登录到桌面的 Windows 会话里运行 Cubicle。" },
+        { "kind": "host", "name": "macOS 14+ 辅助功能和屏幕录制", "detail": "使用 macOS 时，在系统设置中授予桌面助手相关权限。" }
+      ]
+    },
+    {
+      "kind": "plugin",
+      "id": "pi-web-access",
+      "version": "0.48.0",
+      "sha256": "fff9dc0ca700493e526e9e2c9ce9eec1fd6b2c9ee1e4a398113867ba3b63ca1a",
+      "pi": ">=1.8.0 <2.0.0",
+      "name": "Web Access",
+      "description": "源自 npm:pi-web-access。为员工提供网页搜索、内容提取和相关多媒体工具。",
+      "url": "https://raw.githubusercontent.com/Aiden-FE/cubicle/main/academy/resources/plugin/pi-web-access/0.48.0.json",
+      "requirements": [
+        { "kind": "runtime", "name": "Node.js 22.19+", "detail": "Cubicle 内置 Node.js 已满足版本要求。" },
+        { "kind": "service", "name": "互联网 / Exa MCP", "detail": "用于默认搜索和远程内容获取。" },
+        { "kind": "credential", "name": "所选服务的 API 密钥（可选）", "detail": "需要凭据的搜索、提取或多媒体提供商按其配置要求填写。" }
+      ]
     }
   ]
 }

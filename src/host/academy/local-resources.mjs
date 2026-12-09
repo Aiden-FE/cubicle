@@ -102,7 +102,7 @@ export function createLocalAcademy(dataDir) {
     const dir = location(ref);
     if (!checkedDirectory(path.join(installedRoot, ref.kind))
       || !checkedDirectory(path.dirname(dir)) || !checkedDirectory(dir)) return null;
-    const entryDocument = optionalFile(path.join(dir, "entry.json"), 16_384);
+    const entryDocument = optionalFile(path.join(dir, "entry.json"), 64 * 1024);
     const entry = readCatalogEntry(entryDocument === null ? null : parseJson(entryDocument, "academy_storage_invalid"));
     if (entry.kind !== ref.kind || entry.id !== ref.id || entry.version !== ref.version) {
       throw appError("academy_storage_invalid", "已安装资源信息与本地路径不匹配");

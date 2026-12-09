@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { ACADEMY_CATALOG_URL, createAcademy } from "../src/host/academy/native.mjs";
 import { createPiAdapter } from "../src/host/engine/pi/adapter.mjs";
 import { readModelLibrary, saveModel, saveProvider, writePiModels } from "../src/host/models/library.mjs";
 import { enginePaths } from "../src/host/engine/paths.mjs";
@@ -90,6 +91,62 @@ function fakePiModule() {
   };
   return { module, captured };
 }
+
+test("the first-wave Academy packages open real pi sessions and isolate Hermes memory by employee", async () => {
+  const { dir, dispose } = withDir("academy-packages");
+  const priorDataDir = process.env.CUBICLE_DATA_DIR;
+  const priorPiDir = process.env.PI_CODING_AGENT_DIR;
+  /** @type {Awaited<ReturnType<ReturnType<typeof createPiAdapter>["open"]>>[]} */
+  const handles = [];
+  try {
+    process.env.CUBICLE_DATA_DIR = dir;
+    process.env.PI_CODING_AGENT_DIR = path.join(dir, "engines", "pi");
+    seedModels(dir);
+    const prefix = ACADEMY_CATALOG_URL.replace(/catalog\.json$/, "");
+    const root = new URL("../academy/", import.meta.url);
+    const academy = createAcademy({ dataDir: dir, fetch: async (url) => {
+      assert.ok(String(url).startsWith(prefix));
+      return new Response(readFileSync(new URL(String(url).slice(prefix.length), root), "utf8"));
+    } });
+    const { resources, catalogError } = await academy.refresh();
+    assert.equal(catalogError, null);
+    const names = ["pi-hermes-memory", "pi-computer-use", "pi-web-access"];
+    const plugins = resources.filter(({ kind, id }) => kind === "plugin" && names.includes(id));
+    assert.deepEqual(plugins.map(({ id }) => id).sort(), names.sort());
+    for (const entry of plugins) await academy.install({ ...entry, confirmed: true });
+    const role = await academy.saveRole({ key: "first-wave", name: "First wave", resources: plugins });
+    const sdk = await import("@earendil-works/pi-coding-agent");
+    /** @type {Map<string, string[]>} */
+    const toolsByAgentDir = new Map();
+    const adapter = createPiAdapter({ dataDir: dir, moduleImporter: async () => ({
+      ...sdk,
+      async createAgentSession(/** @type {Parameters<typeof sdk.createAgentSession>[0]} */ options) {
+        const instance = await sdk.createAgentSession(options);
+        toolsByAgentDir.set(options?.agentDir ?? "", instance.session.getAllTools().map(({ name }) => name));
+        return instance;
+      },
+    }) });
+    const results = await Promise.allSettled([1, 2].map(async (id) => {
+      const session = sessionRow(dir, id);
+      const employee = { id, roleSnapshot: { model: "acme/acme-max", capabilities: { academy: academy.pinRole(role) } } };
+      const assembly = await academy.assemble({ employee });
+      const handle = await adapter.open({ employee, session, assembly, onEvent() {} });
+      handles.push(handle);
+      const tools = toolsByAgentDir.get(session.agentDir) ?? [];
+      for (const name of ["memory_search", "find_roots", "web_search"]) assert.ok(tools.includes(name), name);
+      assert.ok(existsSync(path.join(session.agentDir, "pi-hermes-memory", "sessions.db")));
+    }));
+    for (const result of results) if (result.status === "rejected") throw result.reason;
+    assert.equal(existsSync(path.join(dir, "engines", "pi", "pi-hermes-memory", "sessions.db")), false);
+  } finally {
+    await Promise.all(handles.map((handle) => handle.retire()));
+    if (priorDataDir === undefined) delete process.env.CUBICLE_DATA_DIR;
+    else process.env.CUBICLE_DATA_DIR = priorDataDir;
+    if (priorPiDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = priorPiDir;
+    dispose();
+  }
+});
 
 /** @param {any} loaderOptions @returns {number} how many MCP extension factories the adapter wired in */
 function mcpFactories(loaderOptions) {
