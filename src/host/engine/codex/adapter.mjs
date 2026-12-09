@@ -22,9 +22,9 @@
  * child is tracked; `abort()` and host `shutdown()` kill the process tree
  * (taskkill /T with a plain kill fallback), so no codex outlives its run.
  *
- * Injection channels proven against codex-cli 0.163.0: the role persona is
- * written into the employee's workspace AGENTS.md (codex folds it into its
- * instructions), and the policy hook is injected through CODEX_HOME config.
+ * Cubicle adds employee instructions through Codex's developer_instructions
+ * config. Codex keeps its own model instructions and the policy hook runs
+ * through CODEX_HOME config.
  */
 import { spawn } from "node:child_process";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
@@ -34,6 +34,7 @@ import { fileURLToPath } from "node:url";
 import { appError } from "../../../shared/apperror.mjs";
 import { readAcademyMcpDocSync, renderCodexMcpToml, resolveMcpEnv } from "../../academy/neo-mcp.mjs";
 import { readModelLibrary, resolveModelForManifest } from "../../models/library.mjs";
+import { employeeInstructions } from "../instructions.mjs";
 import { decideToolAccess } from "../policy.mjs";
 import { startPolicyBridge } from "./bridge.mjs";
 import { createCodexNormalizer } from "./normalize.mjs";
@@ -169,9 +170,10 @@ export function createCodexAdapter({ dataDir, codexBinary = "codex", spawnProces
    *
    * @param {EmployeeSessionRow} session
    * @param {any} employee
+   * @param {string} instructions
    * @returns {{ home: string, model: string, reasoningEffort: string | null }}
    */
-  function writeEngineConfig(session, employee) {
+  function writeEngineConfig(session, employee, instructions) {
     const library = readModelLibrary(dataDir);
     // 票 a01: model choice is pinned on the snapshot itself (v1 kept it under manifest).
     const pins = /** @type {Record<string, unknown>} */ (employee?.roleSnapshot ?? {});
@@ -185,6 +187,9 @@ export function createCodexAdapter({ dataDir, codexBinary = "codex", spawnProces
     const toml = [
       `model_provider = "${PROVIDER_KEY}"`,
       `model = ${JSON.stringify(resolved.model.id)}`,
+      // JSON and TOML basic strings share escapes for quotes, newlines and ASCII
+      // controls. TOML additionally requires DEL to be escaped.
+      `developer_instructions = ${JSON.stringify(instructions.replace(/[\uD800-\uDFFF]/gu, "\uFFFD")).replaceAll("\u007f", "\\u007f")}`,
       ...(reasoning ? [`model_reasoning_effort = ${JSON.stringify(reasoning)}`] : []),
       "",
       `[model_providers.${PROVIDER_KEY}]`,
@@ -242,37 +247,6 @@ export function createCodexAdapter({ dataDir, codexBinary = "codex", spawnProces
       "utf8",
     );
     return { home, model: resolved.model.id, reasoningEffort: reasoning };
-  }
-
-  /**
-   * Capability injection, codex style: the frozen role persona goes into
-   * the employee's private workspace AGENTS.md, which codex folds into its
-   * instructions for that cwd (proven end-to-end in the ticket-11 spike).
-   *
-   * @param {EmployeeSessionRow} session
-   * @param {any} employee
-   */
-  function writePersonaFile(session, employee) {
-    // 票 a01: persona / role label are role content — they ride the live role
-    // row the store attaches (employee.role), not the version-pin snapshot.
-    const roleManifest = /** @type {Record<string, any>} */ (employee?.role?.manifest ?? {});
-    const persona = String(roleManifest.persona ?? "").trim();
-    const roleLabel = String(employee?.roleName ?? employee?.role?.name ?? employee?.name ?? "员工");
-    const employeeName = String(employee?.name ?? "员工");
-    mkdirSync(session.workspaceDir, { recursive: true });
-    writeFileSync(
-      path.join(session.workspaceDir, "AGENTS.md"),
-      [
-        `# 员工「${employeeName}」（角色：${roleLabel}）的工作区约定`,
-        "",
-        persona || "按角色职责工作。",
-        "",
-        `- 你的专属工作目录就是这个目录；改动都发生在自己的工作区内。`,
-        `- 引擎策略由 Cubicle 宿主注入并在每次工具调用前执行，被拦下的命令不会执行。`,
-        "",
-      ].join("\n"),
-      "utf8",
-    );
   }
 
   /**
@@ -434,11 +408,16 @@ export function createCodexAdapter({ dataDir, codexBinary = "codex", spawnProces
   }
 
   /**
-   * @param {{ employee: any, session: EmployeeSessionRow, onEvent: (event: NormalizedEvent) => void }} input
+   * @param {{ employee: any, session: EmployeeSessionRow, instructions?: string, onEvent: (event: NormalizedEvent) => void }} input
    * @returns {Promise<{ prompt(text: string): Promise<void>, abort(): Promise<void>, sessionFile(): string | null }>}
    */
-  async function open({ employee, session, onEvent }) {
-    writeEngineConfig(session, employee); // validates library, renders this employee's CODEX_HOME
+  async function open({ employee, session, instructions = employeeInstructions(employee), onEvent }) {
+    const developerInstructions = [
+      "你的专属工作目录就是这个目录；改动都发生在自己的工作区内。",
+      "引擎策略由 Cubicle 宿主注入并在每次工具调用前执行，被拦下的命令不会执行。",
+      instructions,
+    ].join("\n\n");
+    writeEngineConfig(session, employee, developerInstructions);
     ensureHookInstall(session);
     await bridge(); // the verdict endpoint every codex child (and its hook) gets
 
@@ -460,9 +439,8 @@ export function createCodexAdapter({ dataDir, codexBinary = "codex", spawnProces
         // edited hooks/ or config.toml between prompts gets the host's copy
         // back. (The real boundary is still OS-level; this closes the cheap
         // self-uninstall path.)
-        const current = writeEngineConfig(session, employee);
+        const current = writeEngineConfig(session, employee, developerInstructions);
         ensureHookInstall(session);
-        writePersonaFile(session, employee);
         await runOne({ session, onEvent, text, threadId: context.threadId, context, home: current.home });
       },
       async abort() {

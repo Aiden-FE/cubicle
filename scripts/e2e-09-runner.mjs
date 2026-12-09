@@ -319,6 +319,15 @@ async function phaseResume(ctx) {
   await sleep(1500);
   const stillOpen = ctx.getMainWindow() !== null && !ctx.getMainWindow()?.isDestroyed();
   add("验收 4 另一半：三选里选「取消」→ 窗口照开，退出被放弃", stillOpen);
+  if (stillOpen) {
+    const companyId = Number(firstPhase?.evidence?.companyId);
+    await evalIn(contents, `window.cubicle.invoke('duty.override', { companyId: ${companyId}, mode: 'off' })`);
+    const paused = await waitFor(async () => (await historyRead(contents, workerId))?.lastRun?.status === "paused", { timeoutMs: 10_000 });
+    add("关闭前员工已暂停，工单仍为进行中", paused && (await evalIn(contents, `window.cubicle.invoke('task.detail', { taskId: ${slowTaskId} })`))?.task?.status === "running");
+    if (paused) win.close();
+    const windowGone = paused && await waitFor(async () => ctx.getMainWindow() === null, { timeoutMs: 4000 });
+    add("没有员工仍在执行时，关闭窗口直接退出（脚本选择取消也不会拦截）", windowGone);
+  }
 
   return {
     checks,

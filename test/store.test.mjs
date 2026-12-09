@@ -596,6 +596,9 @@ test("旧库的 per-engine workspace 迁移到员工共享目录，任务路径�
       baseHead: "a".repeat(40),
     });
     store.close();
+    const legacyDb = new DatabaseSync(path.join(dataDir, "cubicle.db"));
+    legacyDb.exec("ALTER TABLE project_group DROP COLUMN workspace_root");
+    legacyDb.close();
 
     const reopened = openStore({ dataDir });
     const stable = path.join(dataDir, "workspaces", `employee-${employee.id}`);

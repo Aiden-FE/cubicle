@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "kind": "plugin",
+  "id": "workspace-location",
+  "version": "1.0.0",
+  "pi": ">=1.8.0 <2.0.0",
+  "entry": "index.mjs",
+  "files": {
+    "index.mjs": "export default function workspaceLocation(pi) {\n  pi.registerTool({\n    name: 'cubicle_workspace_location',\n    label: 'Workspace location',\n    description: 'Return the current work order workspace directory.',\n    parameters: { [Symbol.for('TypeBox.Kind')]: 'Object', type: 'object', properties: {}, additionalProperties: false },\n    async execute(_id, _params, _signal, _update, ctx) {\n      return { content: [{ type: 'text', text: ctx.cwd }], details: { cwd: ctx.cwd } };\n    },\n  });\n}\n"
+  }
+}

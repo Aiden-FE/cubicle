@@ -1,0 +1,121 @@
+import { appError } from "../../shared/apperror.mjs";
+import {
+  ACADEMY_CATALOG_URL, ARTIFACT_LIMIT, CATALOG_LIMIT, download, parseJson, readArtifact,
+  readCatalog, readRef, record, requirePiVersion, resourceKey,
+} from "./catalog.mjs";
+import { createLocalAcademy } from "./local-resources.mjs";
+import { createAcademyRoles } from "./native-roles.mjs";
+
+export { ACADEMY_CATALOG_URL };
+
+/** @typedef {import('./catalog.mjs').CatalogEntry} CatalogEntry */
+/** @typedef {ReturnType<ReturnType<typeof createAcademyRoles>['listRoleProjections']>} RoleProjections */
+
+/** @param {{dataDir: string, store?: {syncRoleProjection(projections: RoleProjections): unknown}, piVersion?: string, fetch?: typeof globalThis.fetch}} options */
+export function createAcademy({ dataDir, store, piVersion = "1.8.0", fetch: fetcher = globalThis.fetch }) {
+  const local = createLocalAcademy(dataDir);
+  const roles = createAcademyRoles(local, piVersion);
+  /** @type {CatalogEntry[]} */
+  let catalog = [];
+  /** @type {string | null} */
+  let catalogError = null;
+  try {
+    const cached = local.stateFile("catalog.json", CATALOG_LIMIT);
+    if (cached !== null) catalog = readCatalog(cached);
+  } catch (error) {
+    catalogError = error instanceof Error ? error.message : String(error);
+  }
+  /** @type {Map<string, Promise<CatalogEntry>>} */
+  const installing = new Map();
+
+  /** @param {CatalogEntry} entry */
+  function compatibility(entry) {
+    try {
+      if (entry.pi) requirePiVersion(entry.pi, piVersion);
+      return { compatible: true, incompatibility: null };
+    } catch (error) {
+      return { compatible: false, incompatibility: error instanceof Error ? error.message : String(error) };
+    }
+  }
+
+  function view() {
+    const installed = local.list().map((entry) => ({ ...entry, key: resourceKey(entry), ...compatibility(entry) }));
+    const installedVersions = new Map(installed.map((entry) => [entry.key, entry.sha256]));
+    return {
+      source: ACADEMY_CATALOG_URL,
+      roles: roles.listRoleProjections(),
+      catalogError,
+      installed,
+      resources: catalog.map((entry) => ({
+        ...entry, key: resourceKey(entry), installed: installedVersions.get(resourceKey(entry)) === entry.sha256,
+        ...compatibility(entry),
+      })),
+      cli: { available: true, version: null, reason: null },
+    };
+  }
+
+  /** @type {Promise<ReturnType<typeof view>> | null} */
+  let refreshing = null;
+  function refresh() {
+    if (!refreshing) {
+      refreshing = (async () => {
+        try {
+          const response = await download(fetcher, ACADEMY_CATALOG_URL, CATALOG_LIMIT);
+          const entries = readCatalog(parseJson(response, "academy_catalog_invalid"));
+          local.writeState("catalog.json", { schemaVersion: 1, resources: entries });
+          catalog = entries;
+          catalogError = null;
+        } catch (error) {
+          catalogError = error instanceof Error ? error.message : String(error);
+        }
+        return view();
+      })().finally(() => { refreshing = null; });
+    }
+    return refreshing;
+  }
+
+  async function snapshot() {
+    return view();
+  }
+
+  /** @param {unknown} payload */
+  async function install(payload) {
+    const body = record(payload);
+    if (body?.confirmed !== true) {
+      throw appError("academy_resource_unconfirmed", "请确认学院资源的来源与版本后再安装");
+    }
+    const ref = readRef(body);
+    const key = resourceKey(ref);
+    /** @type {CatalogEntry} */
+    let entry;
+    if (local.entryAt(ref)) {
+      entry = local.read(ref, true).entry;
+      if (entry.pi) requirePiVersion(entry.pi, piVersion);
+    } else {
+      const catalogEntry = catalog.find((item) => resourceKey(item) === key && item.sha256 === ref.sha256);
+      if (!catalogEntry) throw appError("academy_resource_unavailable", `当前官方清单不含已确认的版本：${key}`);
+      if (catalogEntry.pi) requirePiVersion(catalogEntry.pi, piVersion);
+      const installKey = `${key}:${ref.sha256}`;
+      let operation = installing.get(installKey);
+      if (!operation) {
+        operation = (async () => {
+          const bytes = await download(fetcher, catalogEntry.url, ARTIFACT_LIMIT);
+          const artifact = readArtifact(bytes, catalogEntry);
+          return local.publish(catalogEntry, bytes, artifact);
+        })().finally(() => installing.delete(installKey));
+        installing.set(installKey, operation);
+      }
+      entry = await operation;
+    }
+    return { ...entry, key, ok: /** @type {const} */ (true), echo: `已安装 ${entry.name} ${entry.version}`, snapshot: view() };
+  }
+
+  /** @param {unknown} payload */
+  async function saveRole(payload) {
+    const role = roles.saveRole(payload);
+    store?.syncRoleProjection(roles.listRoleProjections());
+    return role;
+  }
+
+  return { snapshot, refresh, install, ...roles, saveRole };
+}

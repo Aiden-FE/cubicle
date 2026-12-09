@@ -23,8 +23,8 @@
  * state; the returned fingerprint retires a live engine session when the
  * assembled set changed (skill content hash included).
  *
- * Employees whose role is not a Neo projection (presets, probe rows) assemble
- * to null — their behavior stays exactly as before this ticket.
+ * For an explicit employee selection, filter Neo's inherited set and add
+ * separately verified library picks. Presets can use those picks directly.
  */
 import fs from "node:fs/promises";
 import { createHash } from "node:crypto";
@@ -32,7 +32,9 @@ import path from "node:path";
 
 import { appError } from "../../shared/apperror.mjs";
 import { enginePaths } from "../engine/paths.mjs";
+import { readDomainSkill, unavailableSkill } from "./employee-skills.mjs";
 import { removeLinkOnly } from "./link-safe-remove.mjs";
+import { NAME_PATTERN, parseResourceKey } from "./skill-files.mjs";
 import { runMaterialize } from "./neo-cli.mjs";
 import { readRoleMcpServers } from "./neo-mcp.mjs";
 import { resolveNeoHome } from "./neo-roles.mjs";
@@ -41,6 +43,7 @@ import { resolveNeoHome } from "./neo-roles.mjs";
  * @typedef {object} AssemblyOutcome
  * @property {string} fingerprint            changes when the assembled set changes (drives live-session retire)
  * @property {string} roleKey
+ * @property {string} [rolePersona]            Neo role/default text ready for the engine to append
  * @property {{ name: string, hash: string, source: string }[]} skills
  * @property {{ name: string, transport: string }[]} mcp         rendered servers (names only here)
  *
@@ -169,14 +172,18 @@ async function existsInDir(p) {
 export function createAcademyAssembler({ dataDir, nodeBinary, cliEntry, env = process.env }) {
   /**
    * @param {{ employee: any, engine: string }} input
-   * @returns {Promise<AssemblyOutcome | null>} null when the employee's role is not a Neo projection
+   * @returns {Promise<AssemblyOutcome | null>} null when no Academy resources apply
    */
   async function assemble({ employee, engine }) {
     const roleRow = employee?.role;
-    if (!roleRow || roleRow.source !== "neo") return null;
+    /** @type {import("../employee-config.mjs").EmployeeCapabilities | undefined} */
+    const selection = employee?.roleSnapshot?.capabilities;
+    const isNeo = roleRow?.source === "neo";
+    if (!isNeo && selection === undefined) return null;
+    if (!roleRow) throw appError("academy_assembly_no_role", "员工的角色已不可用，无法装配");
     const roleKey = String(employee?.roleSnapshot?.roleKey ?? "");
-    if (roleKey.length === 0) {
-      throw appError("academy_assembly_no_role", `员工 ${employee?.id ?? "?"} 的角色快照没有 roleKey，无法装配`);
+    if (!NAME_PATTERN.test(roleKey)) {
+      throw appError("academy_assembly_no_role", `员工 ${employee?.id ?? "?"} 的角色快照没有有效的 roleKey，无法装配`);
     }
 
     const neoHome = resolveNeoHome({ env });
@@ -190,25 +197,43 @@ export function createAcademyAssembler({ dataDir, nodeBinary, cliEntry, env = pr
     //    removes the link, never the academy content. The a04 pre-clear workaround
     //    is therefore gone — re-pinning BELOW b0767f9 resurrects N5 (repeat
     //    export eats skill content).
-    const manifest = await runMaterialize({
+    const manifest = isNeo ? await runMaterialize({
       nodeBinary,
       cliEntry,
       role: roleKey,
       agent: engine,
       out: outDir,
-      ...(env !== undefined ? { env: { ...env } } : {}),
-    });
+      env: { ...env },
+    }) : null;
+    const materialized = manifest?.skills ?? [];
+    /** @type {(MaterializeManifest["skills"][number] & {target?: string})[]} */
+    const skillSet = selection ? await selectSkills(neoHome, selection, materialized) : materialized;
+
+    const requestedMcp = selection ? new Set(selection.mcpServers) : undefined;
+    const mcpEnabled = env.CUBICLE_ACADEMY_MCP !== "0";
+    const rawServers = manifest && mcpEnabled && requestedMcp?.size !== 0
+      ? await readRoleMcpServers(neoHome, roleKey, { selected: requestedMcp })
+      : {};
+    const allEnvRefs = manifest?.mcp.envRefs ?? {};
+    const envRefs = requestedMcp ? Object.fromEntries(Object.entries(allEnvRefs).filter(([name]) => requestedMcp.has(name))) : allEnvRefs;
+    if (mcpEnabled) {
+      for (const name of requestedMcp ?? []) {
+        if (!Object.hasOwn(rawServers, name)) {
+          throw appError("academy_resource_unavailable", `MCP「${name}」已不可用，请重新选择`);
+        }
+      }
+      if (manifest) crossCheckEnvRefs(roleKey, rawServers, envRefs);
+    }
 
     // 2) mirror the skill set into this employee's skills dir as links.
     const skillsRoot = path.join(agentDir, "skills");
     await fs.mkdir(skillsRoot, { recursive: true });
-    for (const skill of manifest.skills) {
+    for (const skill of skillSet) {
       const slot = path.join(skillsRoot, skill.name);
       const staged = path.join(outDir, "skills", skill.name);
-      // The staged entry is neo's own link into the winner's content dir;
-      // resolve its first hop so the employee links straight to real content
-      // (readlink primary, realpath fallback — see resolveFirstHop).
-      const target = (await resolveFirstHop(staged)) ?? staged;
+      // Neo's staged entry is already a link. Direct library picks have a
+      // verified target and bypass the staging tree.
+      const target = skill.target ?? (await resolveFirstHop(staged)) ?? staged;
       const info = await fs.lstat(slot).catch(() => null);
       if (info === null) {
         await linkDir(target, slot);
@@ -241,13 +266,18 @@ export function createAcademyAssembler({ dataDir, nodeBinary, cliEntry, env = pr
     }
     // Skills the role dropped: unlink the employee slot (dangling/copy-free —
     // no stale content survives a role-side deletion).
-    const desired = new Set(manifest.skills.map((skill) => skill.name));
+    const desired = new Set(skillSet.map((skill) => skill.name));
     for (const entry of await fs.readdir(skillsRoot, { withFileTypes: true })) {
       if (desired.has(entry.name)) continue;
       const slot = path.join(skillsRoot, entry.name);
       const info = await fs.lstat(slot);
-      if (info.isSymbolicLink() || (await resolveFirstHop(slot)) !== null) await unlinkOnly(slot);
-      // non-link leftovers are Cubicle's or the user's: left in place, never used.
+      if (info.isSymbolicLink() || (await resolveFirstHop(slot)) !== null) {
+        await unlinkOnly(slot);
+      } else if (selection) {
+        // The engines discover this directory recursively. An unmanaged entry
+        // could inject an unselected skill, so fail instead of deleting it.
+        throw appError("academy_slot_not_link", `${slot} 不是学院技能链接，请移出技能目录后重试`);
+      }
     }
 
     // 3) MCP wiring (票 a04 contract, vendored pin 894e5bf):
@@ -262,9 +292,6 @@ export function createAcademyAssembler({ dataDir, nodeBinary, cliEntry, env = pr
     //    is asked anything. The literal-secret gate stays on
     //    the mcp.yaml reader (readRoleMcpServers). Emergency opt-out that
     //    behaves exactly like "no academy MCP": CUBICLE_ACADEMY_MCP=0.
-    const mcpEnabled = env.CUBICLE_ACADEMY_MCP !== "0";
-    const rawServers = mcpEnabled ? await readRoleMcpServers(neoHome, roleKey) : {};
-    if (mcpEnabled) crossCheckEnvRefs(roleKey, rawServers, manifest.mcp.envRefs ?? {});
     const canonPath = path.join(agentDir, "academy-mcp.json");
     const piMcpPath = path.join(agentDir, "mcp.json");
     const serverNames = Object.keys(rawServers).sort();
@@ -272,7 +299,7 @@ export function createAcademyAssembler({ dataDir, nodeBinary, cliEntry, env = pr
       await fs.writeFile(
         canonPath,
         `${JSON.stringify(
-          { version: 2, roleKey, manifestHash: manifest.hash, envRefs: manifest.mcp.envRefs ?? {}, servers: rawServers },
+          { version: 2, roleKey, manifestHash: manifest?.hash, envRefs, servers: rawServers },
           null,
           2,
         )}\n`,
@@ -301,16 +328,89 @@ export function createAcademyAssembler({ dataDir, nodeBinary, cliEntry, env = pr
             : { name, transport: "http", url: server.url, headers: server.headers ?? {} },
         ),
     );
-    const promptShape = await rolePromptShape(neoHome, roleKey);
+    const promptOverride = typeof employee.roleSnapshot.systemPrompt === "string";
+    const rolePersona = manifest ? await assembledRolePersona(neoHome, roleKey, engine, outDir, manifest, promptOverride) : undefined;
+    // Legacy selection tracks all of Neo's resources and both original prompt
+    // inputs. An explicit selection tracks only the effective resources.
+    const promptShape = manifest && !selection && !promptOverride ? await rolePromptShape(neoHome, roleKey) : "";
+    const skillShape = selection ? hashOf(JSON.stringify(skillSet)) : manifest?.hash ?? "";
     return {
-      fingerprint: `${roleKey}|${engine}|${manifest.hash}|${hashOf(mcpShape)}|${promptShape}`,
+      fingerprint: `${roleKey}|${engine}|${skillShape}|${hashOf(mcpShape)}|${promptShape}|${hashOf(rolePersona ?? "")}`,
       roleKey,
-      skills: manifest.skills.map((skill) => ({ name: skill.name, hash: skill.hash, source: skill.source })),
+      ...(rolePersona !== undefined && { rolePersona }),
+      skills: skillSet.map((skill) => ({ name: skill.name, hash: skill.hash, source: skill.source })),
       mcp: serverNames.map((name) => ({ name, transport: rawServers[name].transport })),
     };
   }
 
   return { assemble };
+}
+
+/**
+ * @param {string} neoHome
+ * @param {import("../employee-config.mjs").EmployeeCapabilities} selection
+ * @param {MaterializeManifest["skills"]} materialized
+ * @returns {Promise<(MaterializeManifest["skills"][number] & {target?: string, selectionKey: string})[]>}
+ */
+async function selectSkills(neoHome, selection, materialized) {
+  const inherited = new Map(materialized.map((skill) => [skill.name, skill]));
+  const runtimeNames = new Set();
+  const selected = [];
+  for (const key of [...new Set(selection.skills)].sort()) {
+    let skill;
+    if (key.startsWith("d:")) {
+      skill = await readDomainSkill(neoHome, key).catch(() => { throw unavailableSkill(key); });
+      const hash = selection.skillHashes?.[key];
+      if (hash !== undefined && hash !== skill.hash) {
+        throw appError("academy_skill_drift", `技能「${key}」的版本已变化，请重新选择后重试`);
+      }
+    } else {
+      skill = inherited.get(key);
+      if (!skill) throw unavailableSkill(key);
+      // Runtime link slots accept the same single-component names as detail.
+      parseResourceKey({ resourceKey: `r:default/${skill.name}` });
+    }
+    const name = skill.name.toLowerCase();
+    if (runtimeNames.has(name)) {
+      throw appError("academy_skill_conflict", `技能「${skill.name}」有多个来源，请保留其中一个`);
+    }
+    runtimeNames.add(name);
+    selected.push({ ...skill, selectionKey: key });
+  }
+  return selected;
+}
+
+/**
+ * @param {string} neoHome @param {string} roleKey @param {string} engine
+ * @param {string} outDir @param {MaterializeManifest} manifest @param {boolean} override
+ */
+async function assembledRolePersona(neoHome, roleKey, engine, outDir, manifest, override) {
+  if (override) {
+    if (roleKey === "default") return "";
+    const shared = await readPromptFile(path.join(neoHome, "roles", "default", "AGENTS.md"));
+    // `neo create` leaves a single stub comment before the author adds text.
+    return /^\s*<!--\s*neo:.*-->\s*$/.test(shared) ? "" : shared;
+  }
+  if (manifest.instruction?.written === false) return "";
+  // Neo 0.2.10 reports the instruction in its internal root result but omits
+  // it from the exported manifest. All currently supported engines use AGENTS.md.
+  const file = manifest.instruction?.file ?? (engine === "claude-code" ? "CLAUDE.md" : "AGENTS.md");
+  const absolute = path.resolve(outDir, file);
+  const relative = path.relative(outDir, absolute);
+  if (relative === "" || relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
+    throw appError("academy_cli_bad_output", "Neo 的指令文件不在本次装配目录内");
+  }
+  return readPromptFile(absolute);
+}
+
+/** @param {string} file */
+async function readPromptFile(file) {
+  try {
+    return await fs.readFile(file, "utf8");
+  } catch (err) {
+    if (/** @type {NodeJS.ErrnoException} */ (err).code === "ENOENT") return "";
+    throw err;
+  }
 }
 
 /**

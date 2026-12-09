@@ -28,6 +28,8 @@
 
 ## Decisions so far
 
+- [内置 pi、Cubicle 学院与 Git 工单](issues/17-embedded-pi-academy-git.md) 为当前产品决策。以随包 pi 接替多引擎，以 Cubicle 学院接替 Neo 依赖，以每工单 Git worktree 隔离和回收工作区。涉及引擎、学院和 Git 的 v1 条目保留为历史。
+
 - [pi 内核嵌入](issues/03-pi-embedding.md): 用 `@earendil-works/pi` 的 SDK 形态嵌入，独立 session 目录即可与用户本机配置隔离；但 pi **没有子 agent、没有 agent 间消息**，多员工协作必须在应用层自建调度器。**（2026-11-05 修订：用户改为不内置、不绑定，pi 降级为可选引擎之一，见 14 / 15 票。）**
 - [v1 范围与演示剧本](issues/01-v1-scope-and-demo.md): 3 分钟单员工闭环 demo（建企业 → 三步招聘 → 派「CSV 导出 + 测试」任务 → 工具级动画 → 验收）；砍多员工/账号/同步/编排，保留喝咖啡、摸鱼、发呆三个闲时动作；失败也入镜。**（2026-11-05 修订：多公司并行与上下班进入 v1，见 13 票。）**
 - [领域模型与术语](issues/02-domain-model.md): 公司是绝对容器、员工不跨公司；工位是实体（空位 = 招聘入口）；角色招聘即快照、不传染；任务挂项目组、带 owner 员工；会话 / 产出是一等实体；v1 只有归档没有删除。术语见 `GLOSSARY.md`。

@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { budgetStateFor, taskBudgetMarker, tokenText } from "./scene/tokenReadout.js";
 import { useDialog } from "./useDialog.js";
+import { EMPTY_GIT_BASE } from "../../src/shared/git-baseline.mjs";
 
 // Topic names mirrored from src/shared/envelope.mjs TOPICS (process boundary).
 const RUN_TOPIC = "run.event";
@@ -264,7 +265,7 @@ export function TaskBench({ snapshot, onClose, initialTaskId = null }) {
    * 验收动作（票 06：浮层只触发合法转移——合法性由 host 强制；host 拒绝时
    * 错误消息就是诚实的状态说明）.
    *
-   * @param {"task.accept" | "task.reject" | "task.cancel" | "task.dispatch" | "task.resume" | "task.rerun" | "task.abandon"} method
+   * @param {"task.accept" | "task.reject" | "task.cancel" | "task.dispatch" | "task.resume" | "task.rerun" | "task.abandon" | "task.releaseWorktree"} method
    * @param {Record<string, unknown>} payload
    */
   const act = async (method, payload) => {
@@ -434,24 +435,7 @@ export function TaskBench({ snapshot, onClose, initialTaskId = null }) {
           >
             打开工作区
           </button>
-          <button
-            type="button"
-            className="task-mini-button"
-            disabled={busy}
-            onClick={() => {
-              setBusy(true);
-              void window.cubicle
-                .invoke("run.start", {
-                  employeeId: workspaceHelpFor,
-                  text: "这是你的工作区。请执行 git init、git add -A、git commit -m init，完成后告诉我。",
-                })
-                .then(() => showInfo("初始化任务已启动：等员工提交完成后，再点「派单」。"))
-                .catch((err) => showError(errorText(err, "初始化失败")))
-                .finally(() => setBusy(false));
-            }}
-          >
-            让员工初始化仓库
-          </button>
+          <span>在项目组菜单中选择 Git 工作区。选择空目录时，Cubicle 会初始化仓库并创建首个提交。</span>
         </div>
       ) : null}
 
@@ -495,9 +479,31 @@ export function TaskBench({ snapshot, onClose, initialTaskId = null }) {
               <li key={index} data-testid="task-acceptance-view-item">{line}</li>
             ))}
           </ul>
-          <div className="task-section-label">起点与成本</div>
+          <div className="task-section-label">工作区与成本</div>
+          {detailTask.workspaceDir ? (
+            <div className="task-base-head" data-testid="task-workspace" style={{ overflowWrap: "anywhere" }}>
+              工作区 <code>{detailTask.workspaceDir}</code>
+            </div>
+          ) : null}
+          {detail?.worktree ? (
+            <div className="task-base-head" data-testid="task-worktree" style={{ overflowWrap: "anywhere" }}>
+              <div>工单分支 <code>{detail.worktree.branch}</code></div>
+              {detail.worktree.head ? <div>最新提交 <code>{detail.worktree.head}</code></div> : null}
+              {detail.worktree.releasedAt ? <div>已释放工作区</div> : null}
+              {detail.worktree.releaseReason ? <div role="status">{detail.worktree.releaseReason}</div> : null}
+              {detail.worktree.canRelease ? (
+                <button type="button" className="task-mini-button" data-testid="task-worktree-release" disabled={busy} onClick={() => void act("task.releaseWorktree", { taskId: detailTask.id })}>
+                  释放工作区
+                </button>
+              ) : null}
+            </div>
+          ) : null}
           <div className="task-base-head" data-testid="task-base-head">
-            起点 HEAD <code>{detailTask.baseHead.slice(0, 7)}…</code>（所有 diff 相对它）
+            {detailTask.baseHead === EMPTY_GIT_BASE ? (
+              <>起点 <code>空仓库</code>（所有 diff 相对它）</>
+            ) : (
+              <>起点 HEAD <code>{detailTask.baseHead.slice(0, 7)}…</code>（所有 diff 相对它）</>
+            )}
           </div>
 
           <div className="task-tokens" data-testid="task-tokens" data-budget-state={budgetMarker} data-tokens-live={String(liveTokens ?? "")}>
@@ -767,10 +773,11 @@ const ARTIFACT_TITLES = /** @type {Record<string, string>} */ ({
 /**
  * Renderer-side mirrors of host payload shapes (process boundary).
  * @typedef {{ playbook: string, label: string, goal: string, acceptance: string[] }} TaskDraftData
- * @typedef {{ id: number, groupId: number, employeeId: number, title: string, goal: string, playbook: string, acceptance: string[], baseHead: string, status: string, createdAt: string, employeeName: string, latestSessionStatus?: string | null }} TaskRowData
+ * @typedef {{ id: number, groupId: number, employeeId: number, workspaceDir: string, title: string, goal: string, playbook: string, acceptance: string[], baseHead: string, status: string, createdAt: string, employeeName: string, latestSessionStatus?: string | null }} TaskRowData
  * @typedef {{ id: number, taskId: number, employeeSessionId: number, engine: string, status: string, startedAt: string, endedAt: string | null, sessionFile: string | null, iteration: number }} TaskSessionData
  * @typedef {{ input: number, cachedInput: number, cacheWrite: number, output: number, reasoning: number, total: number, measured?: boolean }} TaskTokenData
- * @typedef {{ task: TaskRowData, sessions: TaskSessionData[], artifacts: { id: number, runId?: number | null, kind: string, content: string }[], latestArtifacts?: { id: number, runId?: number | null, kind: string, content: string }[], tokens?: TaskTokenData, iterations?: number, budget?: number, failure?: { reason: string | null }, interrupted?: { canResume: boolean, resumeHint: string | null } | null }} TaskDetailData
+ * @typedef {{ branch: string, head: string | null, releasedAt: string | null, releaseReason: string | null, canRelease: boolean }} TaskWorktreeData
+ * @typedef {{ task: TaskRowData, worktree?: TaskWorktreeData | null, sessions: TaskSessionData[], artifacts: { id: number, runId?: number | null, kind: string, content: string }[], latestArtifacts?: { id: number, runId?: number | null, kind: string, content: string }[], tokens?: TaskTokenData, iterations?: number, budget?: number, failure?: { reason: string | null }, interrupted?: { canResume: boolean, resumeHint: string | null } | null }} TaskDetailData
  */
 
 /** @param {TaskDetailData} detail @returns {{ id: number, runId?: number | null, kind: string, content: string }[]} */

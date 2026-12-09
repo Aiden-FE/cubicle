@@ -14,6 +14,7 @@ import path from "node:path";
 import { appError } from "../shared/apperror.mjs";
 import { dataLayout } from "../shared/data-layout.mjs";
 import { DEFAULT_TASK_TOKEN_BUDGET } from "./cost/budget.mjs";
+import { DEFAULT_GIT_IDENTITY } from "./git/runtime.mjs";
 
 /**
  * @typedef {object} CompanyRow
@@ -25,6 +26,7 @@ import { DEFAULT_TASK_TOKEN_BUDGET } from "./cost/budget.mjs";
  * @property {number} id
  * @property {number} companyId
  * @property {string} name
+ * @property {string | null} workspaceRoot
  * @property {string} createdAt
  *
  * @typedef {object} DeskRow
@@ -57,6 +59,9 @@ import { DEFAULT_TASK_TOKEN_BUDGET } from "./cost/budget.mjs";
  * @property {string} model
  * @property {string} [provider] ticket 14: model-library provider key
  * @property {string} [reasoningEffort] ticket 14: selected reasoning level
+ * @property {string[]} [tools] Employee tool override, empty disables the configurable built-ins.
+ * @property {string} [systemPrompt] Employee's instructions. Missing inherits the role.
+ * @property {import("./employee-config.mjs").EmployeeCapabilities} [capabilities] Explicit employee resource selection.
  * @property {{ tokenBudgetPerTask: number }} cost
  *
  * @typedef {object} RoleSkillEntry
@@ -89,7 +94,7 @@ import { DEFAULT_TASK_TOKEN_BUDGET } from "./cost/budget.mjs";
  * @property {string[]} domains      票 a01: Neo 角色声明的领域（预设角色 = []）
  * @property {RoleSkillEntry[]} skills 票 a01: 技能 + 钉住版本（hash）
  * @property {RoleMcpEntry[]} mcp      票 a01: mcp.yaml 摘要（名称 + 传输），不含密钥
- * @property {"preset" | "neo" | "probe"} source 票 a01: 行的来源（探针行不进 listRoles）
+ * @property {"preset" | "academy" | "neo" | "probe"} source Role origin.
  * @property {string | null} syncedAt 票 a01: 投影同步时间（preset = null）
  *
  * @typedef {object} EmployeeSessionRow
@@ -99,6 +104,7 @@ import { DEFAULT_TASK_TOKEN_BUDGET } from "./cost/budget.mjs";
  * @property {string} agentDir
  * @property {string} sessionsDir
  * @property {string} workspaceDir
+ * @property {string} [workspaceScope] Empty for sessions created with the legacy employee directory.
  * @property {string | null} sessionFile
  * @property {string} updatedAt
  *
@@ -131,6 +137,7 @@ import { DEFAULT_TASK_TOKEN_BUDGET } from "./cost/budget.mjs";
  * @property {"feature" | "bugfix" | "docs" | "free"} playbook
  * @property {string[]} acceptance
  * @property {string} baseHead
+ * @property {(import('./git/worktrees.mjs').WorktreePlan & {head: string | null, releasedAt: string | null, releaseReason: string | null, terminalAt: string | null}) | null} worktree
  * @property {TaskStatus} status
  * @property {number} tokenBudget 票 12: 这张工单的 token 预算（创建时从角色 cost 落库，+50% 就地提高）
  * @property {string} createdAt
@@ -221,6 +228,7 @@ CREATE TABLE IF NOT EXISTS project_group (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   company_id INTEGER NOT NULL REFERENCES company(id),
   name TEXT NOT NULL,
+  workspace_root TEXT,
   created_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS desk (
@@ -240,7 +248,7 @@ CREATE TABLE IF NOT EXISTS role (
   domains TEXT NOT NULL DEFAULT '[]',
   skills TEXT NOT NULL DEFAULT '[]',
   mcp TEXT NOT NULL DEFAULT '[]',
-  source TEXT NOT NULL DEFAULT 'preset' CHECK (source IN ('preset', 'neo', 'probe')),
+  source TEXT NOT NULL DEFAULT 'preset' CHECK (source IN ('preset', 'academy', 'neo', 'probe')),
   synced_at TEXT,
   created_at TEXT NOT NULL
 );
@@ -260,9 +268,10 @@ CREATE TABLE IF NOT EXISTS employee_session (
   agent_dir TEXT NOT NULL,
   sessions_dir TEXT NOT NULL,
   workspace_dir TEXT NOT NULL,
+  workspace_scope TEXT NOT NULL DEFAULT '',
   session_file TEXT,
   updated_at TEXT NOT NULL,
-  UNIQUE (employee_id, engine)
+  UNIQUE (employee_id, engine, workspace_scope)
 );
 CREATE TABLE IF NOT EXISTS run (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -347,6 +356,13 @@ CREATE TABLE IF NOT EXISTS academy_mark (
   source TEXT,
   remote_ack INTEGER NOT NULL DEFAULT 0,
   updated_at TEXT NOT NULL
+);
+-- Neo 0.2.10 creates a domain only as part of skill import. Hold empty domains
+-- in SQLite until they appear in the associated Neo home's library.
+CREATE TABLE IF NOT EXISTS academy_pending_domain (
+  neo_home TEXT NOT NULL,
+  name TEXT NOT NULL,
+  PRIMARY KEY (neo_home, name)
 );
 `;
 
@@ -535,6 +551,7 @@ function toGroup(row) {
     id: Number(row.id),
     companyId: Number(row.company_id),
     name: String(row.name),
+    workspaceRoot: typeof row.workspace_root === "string" ? row.workspace_root : null,
     createdAt: String(row.created_at),
   };
 }
@@ -587,7 +604,7 @@ function toRole(row) {
     domains: /** @type {string[]} */ (parseJsonOr(row.domains, [])),
     skills: /** @type {RoleSkillEntry[]} */ (parseJsonOr(row.skills, [])),
     mcp: /** @type {RoleMcpEntry[]} */ (parseJsonOr(row.mcp, [])),
-    source: row.source === "neo" || row.source === "probe" ? row.source : "preset",
+    source: row.source === "academy" || row.source === "neo" || row.source === "probe" ? row.source : "preset",
     syncedAt: row.synced_at === null || row.synced_at === undefined ? null : String(row.synced_at),
   };
 }
@@ -618,6 +635,7 @@ function toEmployeeSession(row) {
     agentDir: String(row.agent_dir),
     sessionsDir: String(row.sessions_dir),
     workspaceDir: String(row.workspace_dir),
+    workspaceScope: String(row.workspace_scope ?? ""),
     sessionFile: row.session_file === null || row.session_file === undefined ? null : String(row.session_file),
     updatedAt: String(row.updated_at),
   };
@@ -695,6 +713,16 @@ function toTask(row) {
     playbook: /** @type {TaskRow["playbook"]} */ (String(row.playbook)),
     acceptance,
     baseHead: String(row.base_head),
+    worktree: typeof row.worktree_project === "string" && typeof row.worktree_branch === "string" ? {
+      projectDir: row.worktree_project,
+      branch: row.worktree_branch,
+      baseSha: String(row.base_head),
+      workspaceDir: String(row.workspace_dir),
+      head: typeof row.worktree_head === "string" ? row.worktree_head : null,
+      releasedAt: typeof row.worktree_released_at === "string" ? row.worktree_released_at : null,
+      releaseReason: typeof row.worktree_release_reason === "string" ? row.worktree_release_reason : null,
+      terminalAt: typeof row.worktree_terminal_at === "string" ? row.worktree_terminal_at : null,
+    } : null,
     status: /** @type {TaskRow["status"]} */ (String(row.status)),
     // 票 12: 预算落在任务行上（角色 cost 建单时抄进来，+50% 就地改这一行）。
     tokenBudget:
@@ -827,10 +855,10 @@ function seedEngineStates(db) {
 }
 
 /**
- * One-shot schema repair for pre-ticket-11 databases: the old table pinned
- * the per-employee UNIQUE on the column, so a second (engine-switched)
- * session row was impossible. Rebuild with UNIQUE (employee_id, engine),
- * keeping ids — run rows reference them.
+ * Rebuild older employee session tables to scope resume pointers by workspace.
+ * Both previous uniqueness rules (employee or employee and engine) predate
+ * workspace scopes. Assign every existing session the default scope and keep
+ * its ID for run and task_session references.
  *
  * Rebuild order matters: NEVER rename the old table first. With foreign_keys
  * OFF, SQLite does not rewrite child REFERENCES, and a `RENAME` would leave
@@ -840,10 +868,8 @@ function seedEngineStates(db) {
  *
  * @param {DatabaseSync} db
  */
-function migrateEmployeeSessionPerEngine(db) {
-  const table = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'employee_session'").get();
-  const sql = String(/** @type {Record<string, unknown>} */ (table ?? {}).sql ?? "");
-  if (!/employee_id\s+INTEGER\s+NOT\s+NULL\s+UNIQUE/i.test(sql)) return;
+function migrateEmployeeSessionWorkspaceScope(db) {
+  if (tableColumns(db, "employee_session").has("workspace_scope")) return;
   db.exec("BEGIN");
   try {
     db.exec(SCHEMA_SESSION_ONLY.replace("CREATE TABLE employee_session", "CREATE TABLE employee_session_new"));
@@ -870,9 +896,10 @@ CREATE TABLE employee_session (
   agent_dir TEXT NOT NULL,
   sessions_dir TEXT NOT NULL,
   workspace_dir TEXT NOT NULL,
+  workspace_scope TEXT NOT NULL DEFAULT '',
   session_file TEXT,
   updated_at TEXT NOT NULL,
-  UNIQUE (employee_id, engine)
+  UNIQUE (employee_id, engine, workspace_scope)
 );
 `;
 
@@ -946,12 +973,13 @@ export function openStore({ dataDir }) {
     migrateRunTaskColumns(db);
     migrateTaskStateMachine(db);
     migrateRunPauseState(db);
-    // Ticket 11 widens employee_session from one-per-employee to one-per
-    // employee × engine (switching engines keeps each engine's resume story).
-    // Databases built before that carry the UNIQUE on the column itself —
-    // rebuild them in place, ids first (run rows reference those ids).
-    migrateEmployeeSessionPerEngine(db);
+    // Preserve existing IDs and resume pointers while widening the session key.
+    migrateEmployeeSessionWorkspaceScope(db);
     migrateCostColumns(db);
+    const taskColumns = tableColumns(db, "task");
+    for (const column of ["worktree_project", "worktree_branch", "worktree_head", "worktree_released_at", "worktree_release_reason", "worktree_terminal_at"]) {
+      if (!taskColumns.has(column)) db.exec(`ALTER TABLE task ADD COLUMN ${column} TEXT`);
+    }
     // Ticket 18: PEOPLE look different, so the employee row carries the look
     // id chosen at hire time. Older rows stay NULL and fall back to the role's
     // default face in the renderer.
@@ -960,6 +988,12 @@ export function openStore({ dataDir }) {
     // employees' whole-manifest snapshots upgrade to the version-pin shape.
     migrateRoleProjectionColumns(db);
     migrateRoleSnapshotsToV2(db);
+    // Finish the legacy relocation before enabling external workspace bindings.
+    // Reopening a database with bindings must never run relocation again.
+    if (!tableColumns(db, "project_group").has("workspace_root")) {
+      migrateEmployeeWorkspaces(db, dataDir);
+      db.exec("ALTER TABLE project_group ADD COLUMN workspace_root TEXT");
+    }
   } finally {
     db.exec("PRAGMA foreign_keys = ON;");
   }
@@ -972,11 +1006,6 @@ export function openStore({ dataDir }) {
   // its indexes with it. Hot paths (turn_end → run.task_id, listTasks →
   // task_session.task_id) would otherwise scan the whole table.
   db.exec(INDEXES);
-  // A workspace belongs to the employee, not to the engine (see
-  // engine/paths.mjs). Older databases kept one workspace per engine; move the
-  // employee's current workspace to the shared location once, then point every
-  // engine session (and tasks recorded in that workspace) at it.
-  migrateEmployeeWorkspaces(db, dataDir);
   // A host that died (or was killed) mid-run must not leave phantom 'running'
   // rows behind: they become 'interrupted' the moment a host opens the store.
   markInterruptedRuns(db);
@@ -1054,17 +1083,30 @@ export function openStore({ dataDir }) {
         .map((row) => Number(/** @type {Record<string, unknown>} */ (row).id));
     },
 
-    /** @param {{ companyId: number, name: string }} input @returns {GroupRow} */
-    createProjectGroup({ companyId, name }) {
+    /** @param {{ companyId: number, name: string, workspaceRoot?: string | null }} input @returns {GroupRow} */
+    createProjectGroup({ companyId, name, workspaceRoot = null }) {
       const company = db.prepare("SELECT id FROM company WHERE id = ?").get(companyId);
       if (!company) throw appError("unknown_company", `no company with id ${companyId}`);
       const createdAt = new Date().toISOString();
       const info = db
-        .prepare("INSERT INTO project_group (company_id, name, created_at) VALUES (?, ?, ?)")
-        .run(companyId, name, createdAt);
+        .prepare("INSERT INTO project_group (company_id, name, workspace_root, created_at) VALUES (?, ?, ?, ?)")
+        .run(companyId, name, workspaceRoot, createdAt);
       const groupId = Number(info.lastInsertRowid);
       insertProjectGroupDesks(db, groupId);
-      return { id: groupId, companyId, name, createdAt };
+      return { id: groupId, companyId, name, workspaceRoot, createdAt };
+    },
+
+    /** @param {number} groupId @returns {GroupRow | null} */
+    groupById(groupId) {
+      const row = db.prepare("SELECT * FROM project_group WHERE id = ?").get(groupId);
+      return row ? toGroup(row) : null;
+    },
+
+    /** @param {{groupId: number, workspaceRoot: string}} input @returns {GroupRow} */
+    setProjectGroupWorkspace({ groupId, workspaceRoot }) {
+      const row = db.prepare("UPDATE project_group SET workspace_root = ? WHERE id = ? RETURNING *").get(workspaceRoot, groupId);
+      if (!row) throw appError("unknown_group", `no project group with id ${groupId}`);
+      return toGroup(row);
     },
 
     /** @param {{ companyId: number }} input @returns {GroupRow[]} */
@@ -1112,10 +1154,11 @@ export function openStore({ dataDir }) {
      * TODO(materialize): the projection input is the interim direct-read shape;
      * after Neo's materialize lands it comes from `neo materialize --json`.
      *
-     * @param {import("./academy/neo-roles.mjs").NeoRoleProjection[]} projections
+     * @param {{ key: string, name: string, tagline: string, persona: string, domains: string[], skills: RoleSkillEntry[], mcp: RoleMcpEntry[], tools?: string[] }[]} projections
+     * @param {"neo" | "academy"} [source]
      * @returns {{ inserted: number, updated: number, removed: number }}
      */
-    syncRoleProjection(projections) {
+    syncRoleProjection(projections, source = "neo") {
       const now = new Date().toISOString();
       let inserted = 0;
       let updated = 0;
@@ -1125,7 +1168,7 @@ export function openStore({ dataDir }) {
         const roleByKey = db.prepare("SELECT * FROM role WHERE key = ?");
         const upsert = db.prepare(
           `INSERT INTO role (key, name, tagline, manifest, domains, skills, mcp, source, synced_at, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, 'neo', ?, ?)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT(key) DO UPDATE SET
              name = excluded.name,
              tagline = excluded.tagline,
@@ -1133,7 +1176,7 @@ export function openStore({ dataDir }) {
              domains = excluded.domains,
              skills = excluded.skills,
              mcp = excluded.mcp,
-             source = 'neo',
+             source = excluded.source,
              synced_at = excluded.synced_at`,
         );
         for (const projection of projections) {
@@ -1151,7 +1194,7 @@ export function openStore({ dataDir }) {
           const manifest = {
             persona: typeof projection.persona === "string" ? projection.persona : "",
             skills: skills.map((skill) => String(skill.name)),
-            tools: prior?.manifest?.tools ?? [],
+            tools: projection.tools ?? prior?.manifest?.tools ?? [],
             mcpServers: mcp.map((server) => String(server.name)),
             engine: prior?.manifest?.engine ?? "pi",
             model: prior?.manifest?.model ?? "default",
@@ -1165,6 +1208,7 @@ export function openStore({ dataDir }) {
             JSON.stringify(domains),
             JSON.stringify(skills),
             JSON.stringify(mcp),
+            source,
             now,
             now,
           );
@@ -1175,13 +1219,13 @@ export function openStore({ dataDir }) {
         const published = projections.map((projection) => projection?.key ?? "");
         const missing =
           published.length === 0
-            ? db.prepare("SELECT id, key, source FROM role WHERE source <> 'probe'").all()
+            ? db.prepare("SELECT id, key FROM role WHERE source = ?").all(source)
             : db
                 .prepare(
-                  `SELECT id, key, source FROM role
-                   WHERE source <> 'probe' AND key NOT IN (${published.map(() => "?").join(", ")})`,
+                  `SELECT id, key FROM role
+                   WHERE source = ? AND key NOT IN (${published.map(() => "?").join(", ")})`,
                 )
-                .all(...published);
+                .all(source, ...published);
         const restorePreset = db.prepare(
           `UPDATE role SET name = ?, tagline = ?, manifest = ?, domains = '[]', skills = '[]', mcp = '[]',
              source = 'preset', synced_at = NULL
@@ -1194,7 +1238,7 @@ export function openStore({ dataDir }) {
           const preset = PRESET_ROLES.find((entry) => entry.key === row.key);
           if (preset) {
             restorePreset.run(preset.name, preset.tagline, JSON.stringify(preset.manifest), Number(row.id));
-          } else if (row.source === "neo") {
+          } else {
             removed += Number(deleteUnreferenced.run(Number(row.id)).changes);
           }
         }
@@ -1204,6 +1248,25 @@ export function openStore({ dataDir }) {
         throw err;
       }
       return { inserted, updated, removed };
+    },
+
+    /** @param {string} neoHome @param {string} name */
+    reserveAcademyDomain(neoHome, name) {
+      const result = db.prepare(
+        "INSERT INTO academy_pending_domain (neo_home, name) VALUES (?, ?) ON CONFLICT DO NOTHING",
+      ).run(neoHome, name);
+      return result.changes > 0;
+    },
+
+    /** @param {string} neoHome @returns {string[]} */
+    listPendingAcademyDomains(neoHome) {
+      return db.prepare("SELECT name FROM academy_pending_domain WHERE neo_home = ? ORDER BY name")
+        .all(neoHome).map((row) => String(row.name));
+    },
+
+    /** @param {string} neoHome @param {string} name */
+    clearPendingAcademyDomain(neoHome, name) {
+      db.prepare("DELETE FROM academy_pending_domain WHERE neo_home = ? AND name = ?").run(neoHome, name);
     },
 
     // — 票 a03: 学院来源标记（来源=本机/远端/手写 + 远端首次下发的一次性确认）—
@@ -1271,10 +1334,10 @@ export function openStore({ dataDir }) {
      * edits never infect people already hired). One transaction so a desk is
      * never half-occupied.
      *
-     * @param {{ deskId: number, roleId: number, name?: string, appearance?: string | null, engine?: string, provider?: string, model?: string, reasoningEffort?: string | null }} input
+     * @param {{ deskId: number, roleId: number, name?: string, appearance?: string | null, engine?: string, provider?: string, model?: string, reasoningEffort?: string | null, systemPrompt?: string | null, tools?: string[] | null, tokenBudgetPerTask?: number, capabilities?: import("./employee-config.mjs").EmployeeCapabilities }} input
      * @returns {{ employee: { id: number, companyId: number, name: string, roleId: number, roleSnapshot: RoleSnapshot, appearance: string | null, hiredAt: string }, desk: DeskRow | null }}
      */
-    hireEmployee({ deskId, roleId, name, appearance, engine, provider, model, reasoningEffort }) {
+    hireEmployee({ deskId, roleId, name, appearance, engine, provider, model, reasoningEffort, systemPrompt, tools, tokenBudgetPerTask, capabilities }) {
       const deskRow = db
         .prepare(
           `SELECT ${DESK_JOIN}, g.company_id AS g_company_id
@@ -1304,6 +1367,10 @@ export function openStore({ dataDir }) {
         if (reasoningEffort === null) delete roleSnapshot.reasoningEffort;
         else roleSnapshot.reasoningEffort = reasoningEffort;
       }
+      if (typeof systemPrompt === "string") roleSnapshot.systemPrompt = systemPrompt;
+      if (Array.isArray(tools)) roleSnapshot.tools = tools;
+      if (tokenBudgetPerTask !== undefined) roleSnapshot.cost = { ...roleSnapshot.cost, tokenBudgetPerTask };
+      if (capabilities !== undefined) roleSnapshot.capabilities = capabilities;
       const employeeName = name !== undefined && name.trim().length > 0 ? name.trim() : role.name;
       const hiredAt = new Date().toISOString();
       let employeeId = 0;
@@ -1406,30 +1473,28 @@ export function openStore({ dataDir }) {
     },
 
     /**
-     * One conversation session per employee × engine (ticket 04: 同一员工连续
-     * 两次对话复用同一会话; ticket 11: 切换引擎后每个引擎各自保留自己的会话与
-     * 恢复指针，换回原引擎照常续). The row also carries the engine-owned
-     * directory layout and — once the engine has written one — the resume
-     * pointer (session file). Directories are only applied on creation; the
-     * session entity is the stable thing, not the paths.
+     * Conversations are scoped by employee, engine, and workspace. The empty
+     * scope keeps the pre-binding employee workspace and its resume pointer.
+     * Explicit scopes keep separate transcripts for each external workspace.
+     * Directory paths are applied only when creating the session.
      *
-     * @param {{ employeeId: number, engine: string, agentDir: string, sessionsDir: string, workspaceDir: string }} input
+     * @param {{ employeeId: number, engine: string, agentDir: string, sessionsDir: string, workspaceDir: string, workspaceScope?: string }} input
      * @returns {EmployeeSessionRow}
      */
-    getOrCreateEmployeeSession({ employeeId, engine, agentDir, sessionsDir, workspaceDir }) {
+    getOrCreateEmployeeSession({ employeeId, engine, agentDir, sessionsDir, workspaceDir, workspaceScope = "" }) {
       if (!db.prepare("SELECT id FROM employee WHERE id = ?").get(employeeId)) {
         throw appError("unknown_employee", `no employee with id ${employeeId}`);
       }
       const existing = db
-        .prepare("SELECT * FROM employee_session WHERE employee_id = ? AND engine = ?")
-        .get(employeeId, engine);
+        .prepare("SELECT * FROM employee_session WHERE employee_id = ? AND engine = ? AND workspace_scope = ?")
+        .get(employeeId, engine, workspaceScope);
       if (existing) return toEmployeeSession(/** @type {Record<string, unknown>} */ (existing));
       const now = new Date().toISOString();
       const info = db
         .prepare(
-          "INSERT INTO employee_session (employee_id, engine, agent_dir, sessions_dir, workspace_dir, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
+          "INSERT INTO employee_session (employee_id, engine, agent_dir, sessions_dir, workspace_dir, workspace_scope, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
         )
-        .run(employeeId, engine, agentDir, sessionsDir, workspaceDir, now);
+        .run(employeeId, engine, agentDir, sessionsDir, workspaceDir, workspaceScope, now);
       return toEmployeeSession(
         /** @type {Record<string, unknown>} */ (
           db.prepare("SELECT * FROM employee_session WHERE id = ?").get(Number(info.lastInsertRowid))
@@ -1524,10 +1589,10 @@ export function openStore({ dataDir }) {
      * approved, the employee that owns it, and the git start HEAD recorded
      * at creation (every later diff is relative to this point).
      *
-     * @param {{ groupId: number, employeeId: number, workspaceDir: string, title: string, goal: string, playbook: string, acceptance: string[], baseHead: string, tokenBudget?: number }} input
+     * @param {{ groupId: number, employeeId: number, workspaceDir: string, title: string, goal: string, playbook: string, acceptance: string[], baseHead: string, tokenBudget?: number, worktree?: import('./git/worktrees.mjs').WorktreePlan }} input
      * @returns {TaskRow}
      */
-    createTask({ groupId, employeeId, workspaceDir, title, goal, playbook, acceptance, baseHead, tokenBudget }) {
+    createTask({ groupId, employeeId, workspaceDir, title, goal, playbook, acceptance, baseHead, tokenBudget, worktree }) {
       if (!db.prepare("SELECT id FROM project_group WHERE id = ?").get(groupId)) {
         throw appError("unknown_group", `no project group with id ${groupId}`);
       }
@@ -1541,7 +1606,7 @@ export function openStore({ dataDir }) {
       const createdAt = new Date().toISOString();
       const info = db
         .prepare(
-          "INSERT INTO task (group_id, employee_id, workspace_dir, title, goal, playbook, acceptance, base_head, status, token_budget, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?)",
+          "INSERT INTO task (group_id, employee_id, workspace_dir, title, goal, playbook, acceptance, base_head, status, token_budget, created_at, worktree_project, worktree_branch) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?)",
         )
         .run(
           groupId,
@@ -1554,6 +1619,8 @@ export function openStore({ dataDir }) {
           baseHead,
           budget,
           createdAt,
+          worktree?.projectDir ?? null,
+          worktree?.branch ?? null,
         );
       return toTask(/** @type {Record<string, unknown>} */ (db.prepare("SELECT * FROM task WHERE id = ?").get(Number(info.lastInsertRowid))));
     },
@@ -1562,6 +1629,41 @@ export function openStore({ dataDir }) {
     taskById(taskId) {
       const row = db.prepare("SELECT * FROM task WHERE id = ?").get(taskId);
       return row ? toTask(/** @type {Record<string, unknown>} */ (row)) : null;
+    },
+
+    /** @param {number} taskId @param {{head?: string, releasedAt?: string|null, reason?: string|null}} state */
+    recordTaskWorktree(taskId, state) {
+      const row = db.prepare(`UPDATE task SET
+        worktree_head = coalesce(?, worktree_head),
+        worktree_released_at = CASE WHEN ? THEN ? ELSE worktree_released_at END,
+        worktree_release_reason = CASE WHEN ? THEN ? ELSE worktree_release_reason END
+        WHERE id = ? AND worktree_branch IS NOT NULL RETURNING *`).get(
+        state.head ?? null,
+        Number(state.releasedAt !== undefined), state.releasedAt ?? null,
+        Number(state.reason !== undefined), state.reason ?? null,
+        taskId,
+      );
+      return row ? toTask(row) : null;
+    },
+
+    /** @param {string} before ISO date for failed and canceled task retention. */
+    releasableTaskWorktrees(before) {
+      const rows = db.prepare(`SELECT id FROM task WHERE worktree_branch IS NOT NULL
+        AND worktree_released_at IS NULL AND (status = 'done' OR (status = 'failed' AND worktree_terminal_at <= ?))
+        ORDER BY id`).all(before);
+      return rows.map((row) => Number(row.id));
+    },
+
+    getGitIdentity() {
+      const row = db.prepare("SELECT value FROM meta WHERE key = 'git_identity'").get();
+      return /** @type {import('./git/runtime.mjs').GitIdentity} */ (parseJsonOr(row?.value, DEFAULT_GIT_IDENTITY));
+    },
+
+    /** @param {import('./git/runtime.mjs').GitIdentity} identity */
+    setGitIdentity(identity) {
+      db.prepare("INSERT INTO meta(key, value) VALUES ('git_identity', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+        .run(JSON.stringify(identity));
+      return identity;
     },
 
     /** @param {{ groupId: number }} input @returns {TaskRowWithEmployee[]} newest first */
@@ -1715,7 +1817,7 @@ export function openStore({ dataDir }) {
       if (!TASK_TRANSITIONS[current].includes(status)) {
         throw appError("invalid_transition", `任务状态不能从 ${current} 直接跳到 ${status}`);
       }
-      db.prepare("UPDATE task SET status = ? WHERE id = ?").run(status, taskId);
+      db.prepare("UPDATE task SET status = ?, worktree_terminal_at = ? WHERE id = ?").run(status, status === "failed" ? new Date().toISOString() : null, taskId);
       return toTask(/** @type {Record<string, unknown>} */ (db.prepare("SELECT * FROM task WHERE id = ?").get(taskId)));
     },
 
@@ -2221,9 +2323,9 @@ export function openStore({ dataDir }) {
      * effort (ticket 14 + 18). Only provided fields are touched; the rest of
      * the frozen snapshot stays frozen.
      *
-     * @param {{ employeeId: number, name?: string, appearance?: string | null, engine?: string, provider?: string, model?: string, reasoningEffort?: string | null }} input
+     * @param {{ employeeId: number, name?: string, appearance?: string | null, engine?: string, provider?: string, model?: string, reasoningEffort?: string | null, systemPrompt?: string | null, tools?: string[] | null, tokenBudgetPerTask?: number, capabilities?: import("./employee-config.mjs").EmployeeCapabilities }} input
      */
-    updateEmployee({ employeeId, name, appearance, engine, provider, model, reasoningEffort }) {
+    updateEmployee({ employeeId, name, appearance, engine, provider, model, reasoningEffort, systemPrompt, tools, tokenBudgetPerTask, capabilities }) {
       const row = db
         .prepare("SELECT name, role_snapshot FROM employee WHERE id = ?")
         .get(employeeId);
@@ -2242,6 +2344,12 @@ export function openStore({ dataDir }) {
         if (reasoningEffort === null) delete snapshot.reasoningEffort;
         else snapshot.reasoningEffort = reasoningEffort;
       }
+      if (systemPrompt === null) delete snapshot.systemPrompt;
+      else if (systemPrompt !== undefined) snapshot.systemPrompt = systemPrompt;
+      if (tools === null) delete snapshot.tools;
+      else if (tools !== undefined) snapshot.tools = tools;
+      if (tokenBudgetPerTask !== undefined) snapshot.cost = { ...snapshot.cost, tokenBudgetPerTask };
+      if (capabilities !== undefined) snapshot.capabilities = capabilities;
       db.prepare("UPDATE employee SET name = ?, role_snapshot = ?, appearance = COALESCE(?, appearance) WHERE id = ?").run(
         name !== undefined ? name.trim() : String(record.name),
         JSON.stringify(snapshot),
@@ -2335,8 +2443,8 @@ export function openStore({ dataDir }) {
 function migrateEmployeeWorkspaces(db, dataDir) {
   const employees = db.prepare("SELECT id, role_snapshot FROM employee").all();
   if (employees.length === 0) return;
-  const sessionsFor = db.prepare("SELECT id, engine, workspace_dir FROM employee_session WHERE employee_id = ?");
-  const updateSessions = db.prepare("UPDATE employee_session SET workspace_dir = ?, updated_at = ? WHERE employee_id = ?");
+  const sessionsFor = db.prepare("SELECT id, engine, workspace_dir FROM employee_session WHERE employee_id = ? AND workspace_scope = ''");
+  const updateSession = db.prepare("UPDATE employee_session SET workspace_dir = ?, updated_at = ? WHERE id = ?");
   const updateTasks = db.prepare("UPDATE task SET workspace_dir = ? WHERE employee_id = ? AND workspace_dir = ?");
   const now = new Date().toISOString();
 
@@ -2344,11 +2452,13 @@ function migrateEmployeeWorkspaces(db, dataDir) {
     const employeeId = Number(/** @type {Record<string, unknown>} */ (raw).id);
     const stable = path.join(dataDir, "workspaces", `employee-${employeeId}`);
     const sessions = sessionsFor.all(employeeId).map((row) => ({
-      engine: String(/** @type {Record<string, unknown>} */ (row).engine),
-      workspaceDir: String(/** @type {Record<string, unknown>} */ (row).workspace_dir ?? ""),
-    }));
+      id: Number(row.id),
+      engine: String(row.engine),
+      workspaceDir: String(row.workspace_dir ?? ""),
+    })).filter(({ engine, workspaceDir }) =>
+      /^[a-z0-9_-]+$/i.test(engine) && workspaceDir === path.join(dataDir, "engines", engine, `employee-${employeeId}`, "workspace"),
+    );
     if (sessions.length === 0) continue;
-    if (sessions.every((session) => session.workspaceDir === stable)) continue;
 
     const snapshot = /** @type {any} */ (parseJsonOr(/** @type {Record<string, unknown>} */ (raw).role_snapshot, UNKNOWN_ROLE_SNAPSHOT));
     // 票 a01: engine is a top-level snapshot pin (v1 kept it under manifest —
@@ -2373,7 +2483,7 @@ function migrateEmployeeWorkspaces(db, dataDir) {
       }
     }
     if (!existsSync(stable)) mkdirSync(stable, { recursive: true });
-    updateSessions.run(stable, now, employeeId);
+    for (const session of sessions) updateSession.run(stable, now, session.id);
     if (movedFrom) updateTasks.run(stable, employeeId, movedFrom);
   }
 }
@@ -2484,7 +2594,8 @@ function assertRequiredColumns(db) {
     task: ["group_id", "employee_id", "workspace_dir", "status", "base_head", "token_budget"],
     task_session: ["task_id", "employee_session_id", "engine", "status"],
     run: ["employee_session_id", "employee_id", "engine", "status", "usage", "task_id", "task_session_id", "fail_reason"],
-    employee_session: ["employee_id", "engine", "agent_dir", "sessions_dir", "workspace_dir", "session_file"],
+    employee_session: ["employee_id", "engine", "agent_dir", "sessions_dir", "workspace_dir", "workspace_scope", "session_file"],
+    project_group: ["workspace_root"],
     employee: ["appearance"],
     role: ["domains", "skills", "mcp", "source", "synced_at"],
     artifact: ["task_id", "run_id", "kind", "content"],

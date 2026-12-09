@@ -31,8 +31,11 @@ import { chmodSync, existsSync, mkdirSync, rmSync, statSync, writeFileSync } fro
 import path from "node:path";
 
 import { appError } from "../../../shared/apperror.mjs";
+import { EMPLOYEE_TOOL_CATALOG } from "../../../shared/employee-tools.mjs";
 import { readModelLibrary, resolveModelForManifest } from "../../models/library.mjs";
 import { readAcademyMcpDocSync, renderPiMcpJson, resolveMcpEnv } from "../../academy/neo-mcp.mjs";
+import { employeeToolOverride } from "../employee-tools.mjs";
+import { employeeInstructions } from "../instructions.mjs";
 import { decideToolAccess } from "../policy.mjs";
 import { normalizePiEvent } from "./normalize.mjs";
 
@@ -117,15 +120,13 @@ export function createPiAdapter({ dataDir, moduleImporter }) {
   }
 
   /**
-   * @param {{ employee: any, session: EmployeeSessionRow, onEvent: (event: NormalizedEvent) => void }} input
-   * @returns {Promise<{ prompt(text: string): Promise<void>, abort(): Promise<void>, sessionFile(): string | null }>}
+   * @param {{ employee: any, session: EmployeeSessionRow, instructions?: string, assembly?: import("../run-manager.mjs").AcademyAssembly | null, toolEnv?: NodeJS.ProcessEnv, onEvent: (event: NormalizedEvent) => void }} input
+   * @returns {Promise<{ prompt(text: string): Promise<void>, abort(): Promise<void>, retire(): Promise<void>, sessionFile(): string | null }>}
    */
-  async function open({ employee, session, onEvent }) {
-    // 票 a01: the frozen snapshot pins the model choice (engine / provider /
-    // model / reasoning effort); persona and tools are role content and ride
-    // the live projection-cache row (employee.role) the store attaches.
+  async function open({ employee, session, instructions = employeeInstructions(employee), assembly, toolEnv, onEvent }) {
     const pins = /** @type {Record<string, any>} */ (employee?.roleSnapshot ?? {});
     const roleManifest = /** @type {Record<string, any>} */ (employee?.role?.manifest ?? {});
+    const override = employeeToolOverride(employee, "pi");
 
     const engineRoot = path.join(dataDir, "engines", "pi");
     const modelsPath = path.join(engineRoot, "models.json");
@@ -158,10 +159,6 @@ export function createPiAdapter({ dataDir, moduleImporter }) {
         ? pi.SessionManager.open(session.sessionFile, session.sessionsDir, session.workspaceDir)
         : pi.SessionManager.continueRecent(session.workspaceDir, session.sessionsDir);
 
-    const persona = String(roleManifest.persona ?? "").trim();
-    const roleLabel = String(employee?.roleName ?? employee?.role?.name ?? employee?.name ?? "员工");
-    const employeeName = String(employee?.name ?? "员工");
-
     // 票 a02 角色隔离: pi's SDK otherwise folds in the machine's global skill
     // roots (~/.agents/skills & friends — 串味). `noSkills: true` turns every
     // default off; `additionalSkillPaths` re-enables exactly this employee's
@@ -175,37 +172,81 @@ export function createPiAdapter({ dataDir, moduleImporter }) {
     // and render the pi-native <agentDir>/mcp.json; the built-in MCP
     // extension is only pulled in when servers exist. No academy file →
     // stale renders are removed and the employee behaves exactly as before.
-    const academyServers = readAcademyMcpDocSync(path.join(session.agentDir, "academy-mcp.json"));
-    let mcpReady = false;
-    if (academyServers !== null) {
+    const defaultShell = process.platform === "win32" ? "powershell" : "bash";
+    const settingsManager = pi.SettingsManager?.inMemory({
+      defaultTools: ["read", defaultShell, "edit", "write"],
+    }, { projectTrusted: false });
+    const academyServers = assembly
+      ? assembly.mcpServers ?? null
+      : readAcademyMcpDocSync(path.join(session.agentDir, "academy-mcp.json"));
+    const extensionFactories = [policyExtension(onEvent, session.workspaceDir)];
+    const mcpFile = path.join(session.agentDir, "mcp.json");
+    if (academyServers && Object.keys(academyServers).length > 0) {
+      if (typeof pi.createMcpExtension !== "function") throw appError("academy_mcp_unavailable", "当前内置 pi 无法加载 MCP");
       const resolvedServers = resolveMcpEnv(academyServers, process.env);
-      const mcpFile = path.join(session.agentDir, "mcp.json");
-      writeFileSync(mcpFile, renderPiMcpJson(resolvedServers), "utf8");
-      // resolved secret values live here (machine-local): keep them owner-only on POSIX
-      if (process.platform !== "win32") chmodSync(mcpFile, 0o600);
-      mcpReady = typeof pi.createMcpExtension === "function";
+      if (!assembly) {
+        writeFileSync(mcpFile, renderPiMcpJson(resolvedServers), "utf8");
+        if (process.platform !== "win32") chmodSync(mcpFile, 0o600);
+      }
+      const servers = Object.entries(resolvedServers).map(([name, { transport, ...config }]) => ({
+        name,
+        config: { ...config, type: transport, exposure: "direct" },
+        source: mcpFile,
+        scope: "global",
+      }));
+      extensionFactories.push(pi.createMcpExtension({
+        loadConfig: () => ({ servers, errors: [], autoEnableCodemode: false }),
+        logPath: path.join(session.agentDir, "mcp.log"),
+      }));
     } else {
-      rmSync(path.join(session.agentDir, "mcp.json"), { force: true });
+      rmSync(mcpFile, { force: true });
     }
-    const extensionFactories = [
-      policyExtension(onEvent, session.workspaceDir),
-      ...(mcpReady && typeof pi.createMcpExtension === "function" ? [pi.createMcpExtension()] : []),
-    ];
 
+    const extensionPaths = assembly?.extensionPaths ?? [];
     const resourceLoader = new pi.DefaultResourceLoader({
       cwd: session.workspaceDir,
       agentDir: session.agentDir,
-      appendSystemPrompt: persona
-        ? [`你是员工「${employeeName}」，角色：${roleLabel}。${persona}`]
-        : [`你是员工「${employeeName}」，角色：${roleLabel}。`],
+      settingsManager,
+      appendSystemPrompt: [instructions],
       noExtensions: true,
       noSkills: true,
-      additionalSkillPaths: [skillsDir],
+      noPromptTemplates: true,
+      noThemes: true,
+      additionalSkillPaths: assembly?.skillPaths ?? [skillsDir],
+      additionalExtensionPaths: extensionPaths,
       extensionFactories,
     });
     await resourceLoader.reload();
+    const loadErrors = resourceLoader.getExtensions?.().errors ?? [];
+    if (loadErrors.length > 0) {
+      const detail = loadErrors.map((/** @type {{path:string,error:string}} */ entry) => `${entry.path}: ${entry.error}`).join("\n");
+      throw appError("academy_plugin_load_failed", `无法加载 pi 扩展\n${detail}`);
+    }
 
-    const tools = Array.isArray(roleManifest.tools) ? /** @type {string[]} */ (roleManifest.tools) : undefined;
+    const inheritedTools = Array.isArray(roleManifest.tools) ? /** @type {string[]} */ (roleManifest.tools) : [];
+    // Pi replays tool changes from the transcript when resuming. Its modifiers
+    // apply our selection to that replay, and exclusions prevent old built-ins
+    // from being registered again. MCP keeps its own registration behavior.
+    const toolSelection = override ?? (inheritedTools.length > 0 ? inheritedTools : undefined);
+    const toolOptions = toolSelection === undefined ? {} : {
+      noTools: "builtin",
+      tools: EMPLOYEE_TOOL_CATALOG.map(({ id }) => `${toolSelection.includes(id) ? "+" : "-"}${id}`),
+      excludeTools: EMPLOYEE_TOOL_CATALOG.map(({ id }) => id).filter((id) => !toolSelection.includes(id)),
+    };
+
+    const selectedShells = toolSelection ?? [defaultShell];
+    /** @param {import("@earendil-works/pi-coding-agent").BashSpawnContext} context */
+    const spawnHook = (context) => ({
+      ...context,
+      env: {
+        ...Object.fromEntries(Object.entries(context.env).filter(([key]) => !/^GIT_/i.test(key))),
+        ...toolEnv,
+      },
+    });
+    const customTools = toolEnv ? [
+      ...(selectedShells.includes("bash") ? [pi.createBashToolDefinition(session.workspaceDir, { spawnHook })] : []),
+      ...(selectedShells.includes("powershell") ? [pi.createPowerShellToolDefinition(session.workspaceDir, { spawnHook })] : []),
+    ] : [];
 
     const created = await pi.createAgentSession({
       cwd: session.workspaceDir,
@@ -213,11 +254,38 @@ export function createPiAdapter({ dataDir, moduleImporter }) {
       modelRuntime,
       model,
       sessionManager,
+      settingsManager,
       resourceLoader,
-      ...(tools && tools.length > 0 ? { tools } : {}),
+      customTools,
+      ...toolOptions,
       ...(resolved.reasoningEffort ? { thinkingLevel: /** @type {any} */ (resolved.reasoningEffort) } : {}),
     });
     const agentSession = created.session;
+    /** @type {string[]} */
+    const startupErrors = [];
+    let binding = true;
+    try {
+      await agentSession.bindExtensions?.({
+        mode: "rpc",
+        onError(/** @type {{ extensionPath: string, error: string }} */ failure) {
+          const message = `${failure.extensionPath}: ${failure.error}`;
+          if (binding) startupErrors.push(message);
+          else onEvent({ type: "error", code: "academy_plugin_error", message });
+        },
+      });
+      if (startupErrors.length > 0) {
+        throw appError("academy_plugin_load_failed", startupErrors.join("\n"));
+      }
+    } catch (error) {
+      try {
+        await agentSession.extensionRunner?.emit({ type: "session_shutdown", reason: "quit" });
+      } finally {
+        agentSession.dispose();
+      }
+      throw error;
+    } finally {
+      binding = false;
+    }
 
     agentSession.subscribe((/** @type {unknown} */ rawEvent) => {
       for (const event of normalizePiEvent(rawEvent)) onEvent(event);
@@ -229,6 +297,13 @@ export function createPiAdapter({ dataDir, moduleImporter }) {
       },
       async abort() {
         await agentSession.abort();
+      },
+      async retire() {
+        try {
+          await agentSession.extensionRunner?.emit({ type: "session_shutdown", reason: "quit" });
+        } finally {
+          agentSession.dispose();
+        }
       },
       sessionFile() {
         return agentSession.sessionFile ?? sessionManager.getSessionFile() ?? null;

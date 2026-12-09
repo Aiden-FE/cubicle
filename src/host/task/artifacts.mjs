@@ -18,6 +18,7 @@
  * @typedef {{ run: RunRow, status: "completed" | "aborted" | "failed" | "paused", events: TimedEvent[] }} TaskRunFinished
  */
 
+import { EMPTY_GIT_BASE } from "../../shared/git-baseline.mjs";
 import { redactSecrets } from "../../shared/redact.mjs";
 
 /** Keep artifacts viewable through IPC: generous, but bounded. */
@@ -147,8 +148,10 @@ export function createTaskRunHook({ store, git }) {
       // host for up to 4 × 15s while the engine could be serving other runs.
       const info = await git.diffInfo(task.workspaceDir, task.baseHead);
       if (info.ok) {
+        const baseline = task.baseHead === EMPTY_GIT_BASE ? "空仓库" : short(task.baseHead);
+        const current = info.headNow === EMPTY_GIT_BASE ? "尚无提交" : short(info.headNow);
         diffLines = [
-          `起点 ${short(task.baseHead)} → 当前 ${short(info.headNow)}`,
+          `起点 ${baseline} → 当前 ${current}`,
           info.stat.length > 0 ? info.stat : "（相对起点没有文件变化）",
           info.porcelain.length > 0 ? `未提交改动：\n${info.porcelain}` : "未提交改动：（工作树干净）",
         ];

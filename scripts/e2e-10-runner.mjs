@@ -1,30 +1,10 @@
-/**
- * Ticket 10 acceptance runner — 「崩溃恢复」，driven from Electron main.
- *
- * Phase "crash" (launch 1): 班表全天 → 桥接招 4 名程序员（3 pi + 1 切到 codex
- * 带风险启用）→ 种 git 工作区 → 4 张慢活工单全部派单（pi 09 mock 永不自收尾；
- * codex 走 6 秒睡眠循环）→ 确认 4 张都在「进行中」+ 都有工具事件 + codex 账本
- * 有行 → 写 crash-ready.json（含 pids 与 checks）→ 挂住等外部 taskkill /F 强杀。
- *   强杀由 orchestrator 执行（杀的是 Electron main，不带 /T）：utilityProcess、
- *   codex.exe 与它的 shell 子进程当场变孤儿 —— 这正是本票要收的现场。
- *
- * Phase "recover" (launch 2, 同一数据目录；启动时主进程先扫两本账):
- *   开库自愈后不静默自动续跑 → task.interrupted.list 列出 4 张中断工单 →
- *   把手抽屉「中断待处置」段可见（浮层）；T3 的恢复指针已被（orchestrator）清掉
- *   → canResume=false，UI 只给重跑/放弃；T1 续跑：追加会话 + 工具事件恢复；
- *   T2 重跑；T3 重跑（续跑被引擎能力门拒 engine_not_resumable）；
- *   T4（codex）放弃 → 失败归档，会话历史保留。
- *
- * Evidence: <outDir>/crash-ready.json + recover.json（+ orchestrator 的
- * crash-samples / recover-samples / db-proof）。
- */
+/** Four embedded pi work orders exercise interruption, resume, retry, and abandonment. */
 import { execFileSync } from "node:child_process";
-import { mkdirSync, writeFileSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 import {
   out,
-  sleep,
   waitFor,
   evalIn,
   click,
@@ -72,43 +52,34 @@ async function phaseCrash(ctx) {
     const hired = await bridge(contents, "employee.hire", { deskId: deskIds[i], roleId: programmerId, name: `崩溃票·${i + 1}` });
     hiredIds.push(Number(hired.employee?.id ?? 0));
   }
-  add("招进 4 名程序员（3 pi + 1 将切 codex）", hiredIds.every((id) => id > 0), `ids=${hiredIds.join(",")}`);
+  add("招进 4 名程序员，全部使用内置 pi", hiredIds.every((id) => id > 0), `ids=${hiredIds.join(",")}`);
 
-  // codex：带风险启用（BYOK mock 已在位）+ 第 4 人切引擎。
-  const enabled = await bridge(contents, "engine.enable", { engine: "codex", manualOverride: true });
-  add("codex 带风险启用（探针不跑，账本/进程证据才是本票要看的）", enabled?.engine?.enabled === true, JSON.stringify(enabled?.engine?.manualOverride));
-  await bridge(contents, "employee.setEngine", { employeeId: hiredIds[3], engine: "codex" });
-
-  // 种 git 工作区（fixture），建工单，全部派单。
-  const dirs = [];
-  for (const [index, employeeId] of hiredIds.entries()) {
-    const engine = index === 3 ? "codex" : "pi";
-    const d = enginePaths(ctx.dataDir, engine, employeeId);
-    dirs.push(d);
-    const { headBefore } = seedGitWorkspace(d.workspaceDir, execFileSync);
-    if (!/^[0-9a-f]{40}$/.test(headBefore)) add(`工作区 git 初始化 employee-${employeeId}`, false, headBefore);
+  // 每份 fixture 的 Git 起点生成独立的工单 worktree。
+  for (const employeeId of hiredIds) {
+    const dirs = enginePaths(ctx.dataDir, "pi", employeeId);
+    const { headBefore } = seedGitWorkspace(dirs.workspaceDir, execFileSync);
+    add(`员工 ${employeeId} 的 Git 起点已准备`, /^[0-9a-f]{40}$/.test(headBefore), headBefore);
   }
-  add("4 个员工工作区都种成 git 仓库（fixture）", dirs.length === 4);
 
   const sentences = [
-    { goal: "写一份慢日志，慢慢来（T1 续跑用）", engine: "pi" },
-    { goal: "写一份慢日志，慢慢来（T2 重跑用）", engine: "pi" },
-    { goal: "写一份慢日志，慢慢来（T3 指针丢失·只给重跑用）", engine: "pi" },
-    { goal: "读一下 hello.txt，要慢一点（T4 codex 孤儿·放弃用）", engine: "codex" },
+    "写一份慢日志，慢慢来（T1 续跑用）",
+    "写一份慢日志，慢慢来（T2 重跑用）",
+    "写一份慢日志，慢慢来（T3 指针丢失·只给重跑用）",
+    "写一份慢日志，慢慢来（T4 放弃用）",
   ];
-  /** @type {{ taskId: number, employeeId: number, engine: string }[]} */
+  /** @type {{ taskId: number, employeeId: number, workspaceDir: string }[]} */
   const tasks = [];
   for (const [index, sentence] of sentences.entries()) {
-    const created = await bridge(contents, "task.create", { employeeId: hiredIds[index], text: sentence.goal });
+    const created = await bridge(contents, "task.create", { employeeId: hiredIds[index], text: sentence });
     const taskId = Number(created?.task?.id ?? 0);
-    if (taskId > 0) tasks.push({ taskId, employeeId: hiredIds[index], engine: sentence.engine });
+    if (taskId > 0) tasks.push({ taskId, employeeId: hiredIds[index], workspaceDir: created.task.workspaceDir });
   }
-  add("4 张慢活工单建立", tasks.length === 4, tasks.map((t) => `#${t.taskId}@emp${t.employeeId}`).join(" "));
+  add("4 张慢活工单各有独立 worktree", tasks.length === 4 && new Set(tasks.map((task) => task.workspaceDir)).size === 4, tasks.map((t) => `#${t.taskId}@emp${t.employeeId}`).join(" "));
   for (const task of tasks) {
     await bridge(contents, "task.dispatch", { taskId: task.taskId });
   }
 
-  // 等四张都真跑起来：每个员工都有工具事件；codex 账本出现行（进程账本先于强杀落盘）。
+  // Wait for real tool calls in all four worktrees before forcing the crash.
   const everyEmployeeBusy = async (/** @type {number[]} */ employeeIds) => {
     for (const employeeId of employeeIds) {
       if (toolStarts(await bridge(contents, "run.history", { employeeId })) < 1) return false;
@@ -120,19 +91,9 @@ async function phaseCrash(ctx) {
     const rows = /** @type {any[]} */ (list.tasks ?? []);
     return tasks.every((t) => rows.some((r) => Number(r.id) === t.taskId && r.status === "running")) && (await everyEmployeeBusy(hiredIds));
   }, { timeoutMs: 30_000 });
-  add("强杀前：4 张工单都在「进行中」且都有工具事件（pi×3 + codex×1 真在飞）", active);
+  add("强杀前四张工单都在进行中，且各自已有 pi 工具事件", active);
 
-  const ledgerFile = path.join(ctx.dataDir, "engines", "codex", "children.json");
-  const ledgerReady = await waitFor(async () => {
-    try {
-      const entries = JSON.parse(readFileSync(ledgerFile, "utf8"));
-      return Array.isArray(entries) && entries.length >= 1;
-    } catch {
-      return false;
-    }
-  }, { timeoutMs: 30_000 });
-  add("codex 子进程在强杀前就已进 <dataDir>/engines/codex/children.json", ledgerReady, ledgerFile);
-
+  add("四个工单的 worktree 均已检出", tasks.length === 4 && tasks.every(({ workspaceDir }) => existsSync(path.join(workspaceDir, ".git"))));
   const listBefore = await bridge(contents, "task.list", { companyId: snapshot0.activeCompanyId });
   add(
     "强杀现场：库里 4 张都是 running（崩溃会把它们落成 interrupted 的前提是它们真在跑）",
@@ -145,7 +106,7 @@ async function phaseCrash(ctx) {
     `${JSON.stringify({ phase: "crash", allOk: checks.every((c) => c.ok), checks, pids: { main: process.pid, host: ctx.supervisor.pid }, tasks }, null, 2)}\n`,
     "utf8",
   );
-  out("E2E crash-ready — 等 orchestrator taskkill /F（不带 /T）强杀 Electron main");
+  out("E2E crash-ready — 等待强杀 AgentHost 和 Electron 主进程");
 
   // 挂住：orchestrator 将 taskkill /F 这个进程。永不 resolve。
   await new Promise(() => {});
@@ -174,7 +135,6 @@ async function phaseRecover(ctx) {
   const interrupted = await bridge(contents, "task.interrupted.list", { companyId });
   const rows = /** @type {any[]} */ (interrupted.tasks ?? []);
   add("重启后中断列表立即可见（不是自动续跑）：4 张崩溃工单都在等三选", rows.length === 4, rows.map((r) => `#${r.id}:${r.status}`).join(" "));
-  const byId = new Map(rows.map((r) => [Number(r.id), r]));
 
   // ② 把手里的浮层入口：段存在、行存在、canResume 判决显示。
   await click(contents, '[data-testid="task-handle"]');
@@ -207,11 +167,11 @@ async function phaseRecover(ctx) {
   add("T1 续跑后工具事件恢复（引擎会话跨重启延续）", resumed);
   const t1Detail = await bridge(contents, "task.detail", { taskId: t1.id });
   add(
-    "T1 历史连续：第一轮 interrupted + 续跑新会话（迭代 2）",
-    (t1Detail.sessions ?? []).length === 2 && t1Detail.sessions[0].status === "interrupted" && (t1Detail.sessions[1].status === "running" || t1Detail.sessions[1].status === "completed"),
-    JSON.stringify((t1Detail.sessions ?? []).map((/** @type {any} */ s) => s.status)),
+    "T1 历史连续：第一轮 interrupted，续跑沿用 pi 会话并追加迭代",
+    (t1Detail.sessions ?? []).length === 2 && t1Detail.sessions[0].status === "interrupted" &&
+      t1Detail.sessions[0].employeeSessionId === t1Detail.sessions[1].employeeSessionId,
+    JSON.stringify((t1Detail.sessions ?? []).map((/** @type {any} */ s) => [s.status, s.employeeSessionId])),
   );
-  add("T1 续跑后任务回到「进行中」", t1Detail.task?.status === "running", t1Detail.task?.status);
 
   // ④ 重跑：T2 原合同新一轮（06 failed→running 出口语义）。
   const t2 = rows.find((r) => String(r.title).includes("T2"));
@@ -220,7 +180,7 @@ async function phaseRecover(ctx) {
   const t2Detail = await bridge(contents, "task.detail", { taskId: t2.id });
   add(
     "T2 重跑 = 新 task_session（迭代 2，重发的是原合同）",
-    (t2Detail.sessions ?? []).length === 2 && t2Detail.task?.status === "running",
+    (t2Detail.sessions ?? []).length === 2 && t2Detail.sessions[0].status === "interrupted",
     JSON.stringify((t2Detail.sessions ?? []).map((/** @type {any} */ s) => s.status)),
   );
 
@@ -236,7 +196,7 @@ async function phaseRecover(ctx) {
   const t3Detail = await bridge(contents, "task.detail", { taskId: t3.id });
   add("T3 重跑成功（只能重跑的引擎照跑）", t3Rerun?.run?.id != null && (t3Detail.sessions ?? []).length === 2);
 
-  // ⑥ 放弃：T4（codex）进失败归档，历史保留。
+  // 放弃 T4 后检查失败归档仍显示中断历史。
   const t4 = rows.find((r) => String(r.title).includes("T4"));
   const t4Before = await bridge(contents, "task.detail", { taskId: t4.id });
   const abandon = await bridge(contents, "task.abandon", { taskId: t4.id });
@@ -248,7 +208,13 @@ async function phaseRecover(ctx) {
     `before=${(t4Before.sessions ?? []).length} after=${(t4After.sessions ?? []).length}`,
   );
 
-  // 把手徽标/段仍在给其余没处置完的…处置完后中断段自动变少/消失。
+  const reviewed = await waitFor(async () => {
+    const details = await Promise.all([t1, t2, t3].map((task) => bridge(contents, "task.detail", { taskId: task.id })));
+    return details.every((detail) => detail.task?.status === "review");
+  }, { timeoutMs: 12_000 });
+  add("续跑和重跑均完成，三张工单进入待验收", reviewed);
+
+  // 已处置的工单退出中断列表。
   await click(contents, '[data-testid="task-handle"]');
   const sectionNow = await evalIn(contents, `document.querySelector('[data-testid="handle-interrupted"]')?.innerText ?? ''`);
   add("处置后把手中断段只剩没被动的任务（T1 的续跑一轮不再被列）", !String(sectionNow).includes(`#${t1.id}`), String(sectionNow).slice(0, 120));
@@ -290,13 +256,11 @@ export async function runE2E(ctx) {
     out(`E2E ${check.ok ? "ok  " : "FAIL"}  ${check.name}${check.detail ? ` — ${check.detail}` : ""}`);
   }
 
-  if (ctx.phase !== "crash") {
-    mkdirSync(ctx.outDir, { recursive: true });
-    writeFileSync(
-      path.join(ctx.outDir, `${ctx.phase}.json`),
-      `${JSON.stringify({ phase: ctx.phase, allOk, ...outcome }, null, 2)}\n`,
-      "utf8",
-    );
-  }
+  mkdirSync(ctx.outDir, { recursive: true });
+  writeFileSync(
+    path.join(ctx.outDir, `${ctx.phase}.json`),
+    `${JSON.stringify({ phase: ctx.phase, allOk, ...outcome }, null, 2)}\n`,
+    "utf8",
+  );
   return allOk ? 0 : 1;
 }

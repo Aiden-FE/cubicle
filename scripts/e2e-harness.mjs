@@ -293,10 +293,10 @@ export async function ensureAllDaySchedule(contents, options = {}) {
  * events against the live React tree — not bridge shortcuts).
  *
  * @param {import("electron").WebContents} contents
- * @param {{ roleKey: string, employeeName: string, backFrom2: boolean, backFrom3: boolean, manifestNeedles?: string[] }} options
+ * @param {{ roleKey: string, employeeName: string, backFrom2: boolean, backFrom3: boolean, manifestNeedles?: string[], configure?: () => Promise<boolean> }} options
  * @returns {Promise<{ opened: boolean, roleCount: number, manifestOk: boolean, wentBack2: boolean, wentBack3: boolean, confirmed: boolean }>}
  */
-export async function hireThroughWizard(contents, { roleKey, employeeName, backFrom2, backFrom3, manifestNeedles = [] }) {
+export async function hireThroughWizard(contents, { roleKey, employeeName, backFrom2, backFrom3, manifestNeedles = [], configure }) {
   const outcome = {
     opened: false,
     roleCount: 0,
@@ -314,8 +314,17 @@ export async function hireThroughWizard(contents, { roleKey, employeeName, backF
   if (!outcome.opened) return outcome;
   outcome.roleCount = Number(await evalIn(contents, `document.querySelectorAll('[data-testid="role-option"]').length`));
 
+  const next = async () => {
+    const ready = await waitFor(
+      async () => (await evalIn(contents, `document.querySelector('[data-testid="hire-next"]')?.disabled === false`)) === true,
+      { timeoutMs: 4000 },
+    );
+    if (ready) await click(contents, '[data-testid="hire-next"]');
+    return ready;
+  };
+
   await click(contents, `[data-testid="role-option"][data-role-key="${roleKey}"]`);
-  await click(contents, '[data-testid="hire-next"]');
+  if (!await next()) return outcome;
   const onStep2 = await waitFor(async () => (await evalIn(contents, HIRE_STEP_JS)) === "2", { timeoutMs: 2000 });
   if (!onStep2) return outcome;
 
@@ -332,14 +341,14 @@ export async function hireThroughWizard(contents, { roleKey, employeeName, backF
     const back = await waitFor(async () => (await evalIn(contents, HIRE_STEP_JS)) === String(fromStep - 1), {
       timeoutMs: 2000,
     });
-    if (!back) return false;
-    await click(contents, '[data-testid="hire-next"]');
+    if (!back || !await next()) return false;
     return waitFor(async () => (await evalIn(contents, HIRE_STEP_JS)) === String(fromStep), { timeoutMs: 2000 });
   };
 
   if (backFrom2) outcome.wentBack2 = await goBackAndReturn(2);
+  if (configure && !await configure()) return outcome;
 
-  await click(contents, '[data-testid="hire-next"]');
+  if (!await next()) return outcome;
   const onStep3 = await waitFor(async () => (await evalIn(contents, HIRE_STEP_JS)) === "3", { timeoutMs: 2000 });
   if (!onStep3) return outcome;
 

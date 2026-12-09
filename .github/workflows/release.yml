@@ -12,11 +12,13 @@ name: Release
 on:
   push:
     tags: ['v*']
+  pull_request:
+    branches: [main]
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag（= package.json version，例如 v0.1.0）'
-        required: true
+        description: 'Release tag（例如 v0.1.1）。留空仅构建和验收。'
+        required: false
 
 jobs:
   verify:
@@ -45,7 +47,9 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build:renderer
-      - run: npx electron-builder --win --dir
+      - run: npx electron-builder --win --x64 --dir
+      - run: node scripts/vendor-git.mjs --verify dist/package/win-unpacked/resources
+      - run: npm run e2e:embedded -- --packaged ${{ github.ref_type == 'tag' && '--live-catalog' || '' }}
       - name: zip win-unpacked
         shell: pwsh
         run: |
@@ -58,7 +62,7 @@ jobs:
 
   build-macos:
     needs: verify
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     env:
       CSC_IDENTITY_AUTO_DISCOVERY: "false"
     steps:
@@ -70,6 +74,8 @@ jobs:
       - run: npm ci
       - run: npm run build:renderer
       - run: npx electron-builder --mac --x64 --dir
+      - run: node scripts/vendor-git.mjs --verify dist/package/mac/Cubicle.app/Contents/Resources
+      - run: npm run e2e:embedded -- --packaged ${{ github.ref_type == 'tag' && '--live-catalog' || '' }}
       - name: zip mac/Cubicle.app
         run: |
           cd dist/package/mac
@@ -80,6 +86,7 @@ jobs:
           path: Cubicle-mac-x64.zip
 
   release:
+    if: github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && inputs.tag != '')
     needs: [build-windows, build-macos]
     runs-on: ubuntu-latest
     permissions:

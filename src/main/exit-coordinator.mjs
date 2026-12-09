@@ -4,7 +4,8 @@
  * Electron main 只做窗口 — 这套决策逻辑抽成纯协作对象，node:test 可用假
  * dialog / 假 host 门钉死顺序与语义：
  *
- *   close 请求 → 三选对话框（直接退 / 等完成 / 取消）
+ *   close 请求 → 查询宿主是否有执行 → 空闲时直接退出，有执行时显示三选
+ *   （直接退 / 等完成 / 取消）。
  *   - 直接退：先发 host.pauseAll（下班落盘：所有在跑 run 收尾成 paused，
  *     AgentHost 回答时写入已经落库）→ 回答后才允许窗口销毁/进程退出。
  *   - 等完成：发 host.awaitQuiet（run 池安静才回答）→ 再退出。
@@ -19,12 +20,13 @@
  * @param {object} options
  * @param {{ buttons: string[], detail: string }} [options.dialog] 对话框文案（三选，顺序固定）
  * @param {(dialog: { buttons: string[], detail: string }) => Promise<number>} options.showMessageBox 真实宿主里是 dialog.showMessageBox
+ * @param {() => Promise<boolean>} options.hasActiveRuns 查询所有公司的实时执行
  * @param {() => Promise<unknown>} options.pauseAll host.pauseAll — 下班落盘
  * @param {() => Promise<unknown>} options.awaitQuiet host.awaitQuiet — 等所有 run 收尾
  * @param {() => void} options.allowQuit 放行退出：置 bypass 后销毁窗口
  * @param {(note: string) => void} [options.onNote] 失败备注（host 不在等）
  */
-export function createExitCoordinator({ dialog, showMessageBox, pauseAll, awaitQuiet, allowQuit, onNote = () => {} }) {
+export function createExitCoordinator({ dialog, showMessageBox, hasActiveRuns, pauseAll, awaitQuiet, allowQuit, onNote = () => {} }) {
   const spec = dialog ?? {
     buttons: ["直接退", "等完成", "取消"],
     detail: "还有员工在干活。退出前会先「下班落盘」：进行中的任务暂停，下次上班自动续跑。",
@@ -39,10 +41,19 @@ export function createExitCoordinator({ dialog, showMessageBox, pauseAll, awaitQ
    */
   async function requestClose() {
     if (exiting) return false; // 已在退出流程：放行
-    if (prompting) return true; // 对话框还开着：不叠第二个
+    if (prompting) return true; // 已在检查或等待退出决定
     prompting = true;
     try {
-      const choice = await showMessageBox(spec);
+      let active;
+      try {
+        active = await hasActiveRuns();
+      } catch (err) {
+        onNote(`无法检查正在执行的工作（${String(err instanceof Error ? err.message : err)}）`);
+      }
+      const choice = active === false ? 1 : await showMessageBox(active === true ? spec : {
+        ...spec,
+        detail: "暂时无法确认是否有员工在干活。请选择直接退出、等待完成或取消。",
+      });
       if (choice === 0) {
         // 直接退：先下班落盘，等 AgentHost 把 paused 写进库才放行退出。
         try {

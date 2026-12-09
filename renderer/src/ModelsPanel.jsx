@@ -151,7 +151,7 @@ export function ModelsPanel() {
             <div>
               <div className="settings-section-title">模型库</div>
               <div className="settings-section-hint">
-                所有引擎共用同一份模型配置。保存后由宿主生成 pi / codex / DSH 的派生配置。
+                这些连接和模型供内置 pi 使用。
               </div>
             </div>
             <button type="button" className="settings-primary" data-testid="provider-add" disabled={busy} onClick={() => openProvider(null)}>
@@ -465,7 +465,8 @@ export function ModelsPanel() {
                         value={row.level}
                         onChange={(event) => {
                           const level = event.target.value;
-                          const value = level === "off" ? null : (row.value && row.value !== "off" ? row.value : level);
+                          const automatic = !row.value?.trim() || row.value === row.level;
+                          const value = level === "off" ? null : automatic ? level : row.value;
                           setModelForm({
                             ...modelForm,
                             levels: modelForm.levels.map((/** @type {any} */ item, /** @type {number} */ at) => (at === index ? { level, value } : item)),

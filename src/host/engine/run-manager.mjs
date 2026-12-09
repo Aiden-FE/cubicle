@@ -20,12 +20,17 @@
  * and must end every prompt with exactly one `agent_end` event (adapters
  * synthesize one when the engine settles without it).
  */
-import { mkdirSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, statSync } from "node:fs";
+import path from "node:path";
 
 import { appError } from "../../shared/apperror.mjs";
 import { enginePaths } from "./paths.mjs";
 import { explainRunFailure } from "./failure.mjs";
+import { employeeToolOverride } from "./employee-tools.mjs";
+import { employeeInstructions, removeLegacyCodexInstructions } from "./instructions.mjs";
 import { budgetState } from "../cost/budget.mjs";
+import { gitToolEnvironment, resolveGitIdentity } from "../git/runtime.mjs";
 
 /** Cap for the in-memory tail of engine events kept per employee so a view
  *  reload can re-paint the last run (ticket 05 persists the real history). */
@@ -37,13 +42,17 @@ const HISTORY_CAP = 400;
  * @typedef {import("../store.mjs").EmployeeSessionRow} EmployeeSessionRow
  * @typedef {import("../store.mjs").RunRow} RunRow
  *
- * @typedef {{ prompt(text: string): Promise<void>, abort(): Promise<void>, sessionFile(): string | null }} LiveSession
+ * @typedef {{ prompt(text: string): Promise<void>, abort(): Promise<void>, retire?(): void | Promise<void>, sessionFile(): string | null }} LiveSession
+ * @typedef {{ fingerprint: string, rolePersona?: string, skillPaths?: string[], extensionPaths?: string[], mcpServers?: import("../academy/neo-mcp.mjs").McpServers }} AcademyAssembly
+ * @typedef {{ employee: unknown, session: EmployeeSessionRow, instructions: string, assembly?: AcademyAssembly | null, gitIdentity?: import('../git/runtime.mjs').GitIdentity, toolEnv?: NodeJS.ProcessEnv, onEvent: (event: NormalizedEvent) => void }} AdapterInput
  *
  * @typedef {object} ActiveRun
  * @property {RunRow} run
  * @property {boolean} aborted
  * @property {boolean} paused      票 09: 下班落盘 — 收尾写 paused 而非 aborted
  * @property {boolean} finished
+ * @property {boolean} managedWorktree
+ * @property {AgentEndEvent | null} endEvent
  * @property {LiveSession | null} live        opened engine session for this run
  * @property {Promise<LiveSession> | null} opening in-flight adapter.open()
  * @property {Promise<void> | null} completion the runFlow promise: cancel waits for it to drain
@@ -65,17 +74,19 @@ const HISTORY_CAP = 400;
  * @param {object} options
  * @param {ReturnType<import("../store.mjs").openStore>} options.store
  * @param {(engine: string) => {
- *   open(input: { employee: unknown, session: EmployeeSessionRow, onEvent: (event: NormalizedEvent) => void }): Promise<LiveSession>,
+ *   open(input: AdapterInput): Promise<LiveSession>,
  *   configFingerprint?(): string | null,
  * } | null} options.getAdapter
  * @param {(payload: { runId: number, employeeId: number, sessionId: number, at: number, event: NormalizedEvent }) => void} options.emit
- * @param {(ctx: { employee: unknown, engine: string }) => Promise<{ fingerprint: string } | null>} [options.assemble]
+ * @param {(ctx: { employee: unknown, engine: string }) => Promise<AcademyAssembly | null>} [options.assemble]
  *   票 a02 academy assembly: lands the role's skills/MCP into this employee's
  *   engine root before the engine opens; null = nothing to assemble (preset
  *   roles), a fingerprint change retires the reused live session, a throw
  *   fails the run before any engine starts.
  * @param {(finished: TaskRunFinished) => void | Promise<void>} [options.onTaskRunFinished] task-runs-only hook (ticket 05 artifact collection)
  * @param {(taskId: number) => void} [options.onTaskArtifactsReady] after an async artifact hook settles (UI refresh)
+ * @param {ReturnType<import('../git/worktrees.mjs').createTaskWorktrees>} [options.taskWorktrees]
+ * @param {boolean} [options.gitExecution]
  * @param {number} [options.drainTimeoutMs] cancel/abort waits this long for the engine's own settle before forcing the end
  * @param {number} [options.runTimeoutMs] a run that never settles is force-cancelled after this long
  */
@@ -86,16 +97,22 @@ export function createRunManager({
   assemble,
   onTaskRunFinished,
   onTaskArtifactsReady,
+  taskWorktrees,
+  gitExecution = Boolean(taskWorktrees),
   drainTimeoutMs = 4000,
   runTimeoutMs = 30 * 60_000,
 }) {
   /** @type {Map<number, ActiveRun>} */
   const active = new Map();
+  const releasingWorktrees = new Set();
+  const runningWorktrees = new Set();
   /** live engine sessions keyed by employeeSessionId — ticket 11 widened
    *  sessions to one-per-engine, so the handle cache follows the session
    *  entity, not just the employee. */
   /** @type {Map<number, LiveSession>} */
   const liveSessions = new Map();
+  /** @type {Map<string, number>} The last live session for each employee and engine. */
+  const lastEngineSession = new Map();
   /** models.json fingerprint that produced each live session. */
   /** @type {Map<number, string | null>} */
   const sessionFingerprints = new Map();
@@ -113,9 +130,24 @@ export function createRunManager({
   /** @type {Set<(payload: { runId: number, employeeId: number, sessionId: number, at: number, event: NormalizedEvent }) => void>} */
   const listeners = new Set();
 
+  /** @param {number} sessionId */
+  async function retireSession(sessionId) {
+    const handle = liveSessions.get(sessionId);
+    if (!handle) return;
+    sessionEpochs.set(sessionId, (sessionEpochs.get(sessionId) ?? 0) + 1);
+    liveSessions.delete(sessionId);
+    sessionFingerprints.delete(sessionId);
+    try {
+      if (handle.retire) await handle.retire();
+      else await handle.abort();
+    } catch {
+      // A dead handle stays retired.
+    }
+  }
+
   /** Resolves when no run is active and every artifact/status side effect landed. */
   function whenQuiet() {
-    if (active.size === 0 && pendingSideEffects.size === 0) return Promise.resolve();
+    if (active.size === 0 && pendingSideEffects.size === 0 && releasingWorktrees.size === 0) return Promise.resolve();
     return new Promise((resolve) => quietWaiters.push(resolve));
   }
 
@@ -142,7 +174,7 @@ export function createRunManager({
   }
 
   function signalQuiet() {
-    if (active.size !== 0 || pendingSideEffects.size !== 0) return;
+    if (active.size !== 0 || pendingSideEffects.size !== 0 || releasingWorktrees.size !== 0) return;
     const waiters = quietWaiters;
     quietWaiters = [];
     for (const resolve of waiters) resolve();
@@ -365,26 +397,33 @@ export function createRunManager({
     if (!adapter) throw appError("engine_unavailable", `engine ${engine} has no adapter in this build`);
 
     const dirs = enginePaths(store.dataDir, engine, employeeId);
-    for (const dir of [dirs.root, dirs.agentDir, dirs.sessionsDir, dirs.workspaceDir]) {
+    const taskRow = task && store.taskById(task.id);
+    if (task && !taskRow) throw appError("unknown_task", `no task with id ${task.id}`);
+    if (taskRow && taskRow.employeeId !== employeeId) throw appError("invalid_payload", "工单不属于该员工。");
+    if (task && (releasingWorktrees.has(task.id) || runningWorktrees.has(task.id))) {
+      throw appError("worktree_busy", "工单工作区仍被上一项操作占用，请稍后重试。");
+    }
+    const workspaceDir = taskRow?.workspaceDir || dirs.workspaceDir;
+    // Managed worktrees are validated and opened asynchronously by runFlow,
+    // after the synchronous start reserves the task and employee.
+    const workspaceScope = workspaceDir === dirs.workspaceDir ? "" : workspaceDir;
+    if (workspaceScope && !taskRow?.worktree && !statSync(workspaceDir, { throwIfNoEntry: false })?.isDirectory()) {
+      throw appError("workspace_unavailable", `工单的工作区已不可用：${workspaceDir}`);
+    }
+    const sessionsDir = workspaceScope
+      ? path.join(dirs.sessionsDir, "workspaces", createHash("sha256").update(workspaceScope).digest("hex"))
+      : dirs.sessionsDir;
+    for (const dir of [dirs.agentDir, sessionsDir, ...(workspaceScope ? [] : [workspaceDir])]) {
       mkdirSync(dir, { recursive: true });
     }
     const session = store.getOrCreateEmployeeSession({
       employeeId,
       engine,
       agentDir: dirs.agentDir,
-      sessionsDir: dirs.sessionsDir,
-      workspaceDir: dirs.workspaceDir,
+      sessionsDir,
+      workspaceDir,
+      workspaceScope,
     });
-
-    // A task's workspace is pinned on the task row. Old tasks may live in the
-    // pre-fix per-engine directory; run them THERE so their recorded baseHead
-    // still resolves, even though the employee's chat workspace is shared.
-    const taskWorkspace = task ? (store.taskById(task.id)?.workspaceDir ?? null) : null;
-    const runSession =
-      taskWorkspace && taskWorkspace !== session.workspaceDir
-        ? { ...session, workspaceDir: taskWorkspace }
-        : session;
-    if (runSession.workspaceDir) mkdirSync(runSession.workspaceDir, { recursive: true });
 
     /** @type {RunRow} */
     let run;
@@ -414,6 +453,8 @@ export function createRunManager({
       aborted: false,
       paused: false,
       finished: false,
+      managedWorktree: Boolean(taskRow?.worktree),
+      endEvent: null,
       live: liveSessions.get(session.id) ?? null,
       opening: null,
       completion: null,
@@ -442,7 +483,10 @@ export function createRunManager({
     // The first event lands synchronously: the UI always sees life on the
     // wire, even while a cold engine session is still coming up.
     pushEvent(runRef, { type: "session_start", sessionId: String(session.id) });
-    runRef.completion = runFlow(runRef, employee, runSession, adapter);
+    if (runRef.managedWorktree && task) runningWorktrees.add(task.id);
+    runRef.completion = runFlow(runRef, employee, session, adapter).finally(() => {
+      if (runRef.managedWorktree && task) runningWorktrees.delete(task.id);
+    });
     void runRef.completion.catch(() => {
       // runFlow owns its error path; this only prevents an unhandled rejection
       // if a future edit ever lets one escape.
@@ -454,7 +498,7 @@ export function createRunManager({
    * @param {ActiveRun} runRef
    * @param {unknown} employee
    * @param {EmployeeSessionRow} session
-   * @param {{ open(input: { employee: unknown, session: EmployeeSessionRow, onEvent: (event: NormalizedEvent) => void }): Promise<LiveSession>, configFingerprint?(): string | null }} adapter
+   * @param {{ open(input: AdapterInput): Promise<LiveSession>, configFingerprint?(): string | null }} adapter
    */
   async function runFlow(runRef, employee, session, adapter) {
     // 票 10: the resume pointer must survive a crash. finishRun-only persistence
@@ -473,29 +517,43 @@ export function createRunManager({
         // store closing under a live run: finishRun's own save is the backstop
       }
     };
+    const worktree = runRef.run.taskId === null ? null : store.taskById(runRef.run.taskId)?.worktree;
+    const taskId = runRef.run.taskId;
     try {
+      if (worktree && taskId !== null) {
+        if (!taskWorktrees) throw appError("worktree_unavailable", "工单工作区运行时尚未配置。");
+        const ready = await taskWorktrees.ensure(worktree, { reopen: worktree.head !== null || worktree.releasedAt !== null });
+        store.recordTaskWorktree(taskId, { head: ready.head, releasedAt: null, reason: null });
+      }
+      if (runRef.finished || runRef.aborted) return;
+      const projectDir = worktree?.projectDir ?? session.workspaceDir;
+      const configuredIdentity = gitExecution ? store.getGitIdentity() : undefined;
+      const gitIdentity = configuredIdentity && (worktree || existsSync(path.join(projectDir, ".git")))
+        ? await resolveGitIdentity(projectDir, configuredIdentity)
+        : configuredIdentity;
+      const toolEnv = gitIdentity && gitToolEnvironment(gitIdentity);
+      if (runRef.finished || runRef.aborted) return;
+      const tools = employeeToolOverride(employee, runRef.run.engine);
       // 票 a02: academy assembly first — the role's links/MCP config must be
       // in place before any engine (re)opens its resources, and the assembled
       // set joins the session fingerprint so a role change retires the old
       // live session on the next dispatch.
       const assembly = assemble ? await assemble({ employee, engine: runRef.run.engine }) : null;
+      if (session.workspaceDir) removeLegacyCodexInstructions(store.dataDir, session.workspaceDir, employee);
       const adapterFingerprint =
         typeof adapter.configFingerprint === "function" ? adapter.configFingerprint() : null;
-      const fingerprint =
-        assembly === null ? adapterFingerprint : `${adapterFingerprint ?? ""}|assembly:${assembly.fingerprint}`;
+      const instructions = employeeInstructions(employee, assembly?.rolePersona);
+      const engineKey = `${session.employeeId}:${session.engine}`;
+      const previous = lastEngineSession.get(engineKey);
+      // DSH sessions share one per-employee process. Keep one live handle per
+      // engine while retaining a separate on-disk resume pointer per workspace.
+      if (previous !== undefined && previous !== session.id) await retireSession(previous);
+      const fingerprint = JSON.stringify([adapterFingerprint, assembly?.fingerprint ?? null, instructions, tools ?? null, gitIdentity ?? null]);
+      if (runRef.finished || runRef.aborted) return;
       let handle = liveSessions.get(session.id) ?? null;
       if (handle && (sessionFingerprints.get(session.id) ?? null) !== fingerprint) {
-        // BYOK config changed since this engine session was opened. Retire the
-        // handle; bump the epoch first so the old session's abort events can
-        // never be attributed to the run that is starting now.
-        sessionEpochs.set(session.id, (sessionEpochs.get(session.id) ?? 0) + 1);
-        try {
-          await handle.abort?.();
-        } catch {
-          // a dead session is still retired
-        }
-        liveSessions.delete(session.id);
-        sessionFingerprints.delete(session.id);
+        runRef.live = null;
+        await retireSession(session.id);
         handle = null;
       }
       if (!handle) {
@@ -504,14 +562,22 @@ export function createRunManager({
         const opening = adapter.open({
           employee,
           session,
+          instructions,
+          assembly,
+          gitIdentity,
+          toolEnv,
           onEvent: (event) => {
-            // Ignore events from a retired engine session (config reload,
-            // abort, late child close).
+            // A reused session routes to the current run. Managed tasks hold
+            // agent_end until the prompt has settled and the workspace is clean.
             if (sessionEpochs.get(session.id) !== epoch) return;
             const current = active.get(session.employeeId);
-            if (!current || current.finished) return;
-            pushEvent(current, event);
+            if (!current || current.finished || current.run.employeeSessionId !== session.id) return;
             savePointerOnce();
+            if (event.type === "agent_end" && current.managedWorktree) {
+              current.endEvent ??= event;
+              return;
+            }
+            pushEvent(current, event);
             if (event.type === "agent_end") finishRun(current, event);
           },
         });
@@ -522,6 +588,7 @@ export function createRunManager({
           runRef.opening = null;
         }
         liveSessions.set(session.id, handle);
+        lastEngineSession.set(engineKey, session.id);
         sessionFingerprints.set(session.id, fingerprint);
       }
       runRef.live = handle;
@@ -533,9 +600,38 @@ export function createRunManager({
         return;
       }
       await handle.prompt(runRef.run.prompt);
+      if (runRef.finished) return;
+      if (taskWorktrees && worktree && taskId !== null && runRef.endEvent?.status === "ok" && !runRef.aborted && !runRef.paused) {
+        const verifyWorkspace = async () => {
+          const status = await taskWorktrees.status(worktree);
+          if (status.state !== "ready" || !status.head) throw appError("worktree_missing", "工单工作区已不可用。");
+          store.recordTaskWorktree(taskId, { head: status.head });
+          return status;
+        };
+        let status = await verifyWorkspace();
+        if (!status.clean && !runRef.aborted && !runRef.paused && !runRef.finished) {
+          runRef.endEvent = null;
+          await handle.prompt([
+            "【Cubicle 自动收尾】这张工单将在工作区干净后送验收。请检查下列 Git 状态，提交属于本工单的交付改动，并清理你明确知道由本轮生成的临时文件。保留来源不明的文件，不使用强制清理或破坏性命令。完成后给出简短收尾报告。",
+            status.porcelain.slice(0, 4000),
+          ].join("\n"));
+          if (runRef.finished) return;
+          if (!runRef.aborted && !runRef.paused) status = await verifyWorkspace();
+        }
+        if (!status.clean && !runRef.aborted && !runRef.paused && !runRef.finished) {
+          store.recordTaskWorktree(taskId, { reason: "dirty" });
+          throw appError("worktree_dirty", `自动收尾后工作区仍有改动，已保留现场。\n${status.porcelain.slice(0, 4000)}`);
+        }
+      }
       if (!runRef.finished) {
-        // The engine settled without emitting agent_end: close it honestly.
-        endRunSynthetically(runRef, runRef.aborted ? "failed" : "unknown");
+        const terminal = runRef.endEvent;
+        if (terminal) {
+          pushEvent(runRef, terminal);
+          finishRun(runRef, terminal);
+        } else {
+          // The engine settled without emitting agent_end: close it honestly.
+          endRunSynthetically(runRef, runRef.aborted ? "failed" : "unknown");
+        }
       }
     } catch (err) {
       if (runRef.finished) return;
@@ -641,5 +737,72 @@ export function createRunManager({
     return () => listeners.delete(listener);
   }
 
-  return { start, abort, pause, history, whenQuiet, activeRuns, subscribe };
+  async function closeSessions() {
+    await Promise.all([...liveSessions.keys()].map(retireSession));
+  }
+
+  /**
+   * Acceptance and both release paths share this task lock. `start` checks
+   * the lock before creating a run, and a prompt retains its run lock until
+   * the adapter has settled (including cleanup and cancellation).
+   * @param {number} taskId
+   * @param {{ accepting?: boolean }} [options]
+   */
+  async function releaseTaskWorktree(taskId, { accepting = false } = {}) {
+    const task = store.taskById(taskId);
+    if (!task) throw appError("unknown_task", `no task with id ${taskId}`);
+    if (!taskWorktrees || !task.worktree) throw appError("worktree_unavailable", "这张工单没有独立工作区。");
+    if (releasingWorktrees.has(taskId) || runningWorktrees.has(taskId)) {
+      if (accepting) throw appError("worktree_busy", "工单工作区正在使用，请稍后重试。");
+      return { task, released: false, reason: "busy" };
+    }
+    if (accepting ? task.status !== "review" : task.status !== "done" && task.status !== "failed") {
+      throw appError("invalid_transition", "只有待验收的工单可以通过，完成或失败后可以释放工作区。");
+    }
+    if (task.worktree.releasedAt) return { task, released: true };
+    releasingWorktrees.add(taskId);
+    try {
+      if (accepting) store.setTaskStatus(taskId, "done");
+      // A cached SDK handle may still hold files in the directory. Retire
+      // this task's handles only, leaving other running employees alone.
+      for (const session of store.listTaskSessions(taskId)) {
+        await retireSession(session.employeeSessionId);
+      }
+      const outcome = await taskWorktrees.release(task.worktree);
+      const updated = store.recordTaskWorktree(taskId, {
+        releasedAt: outcome.released ? new Date().toISOString() : null,
+        reason: outcome.reason ?? null,
+      });
+      return { ...outcome, task: updated ?? task };
+    } catch (err) {
+      const reason = /** @type {{ code?: string }} */ (err ?? {}).code ?? "worktree_release_failed";
+      const updated = store.recordTaskWorktree(taskId, { reason });
+      return { task: updated ?? task, released: false, reason };
+    } finally {
+      releasingWorktrees.delete(taskId);
+      signalQuiet();
+    }
+  }
+
+  /** @param {number} [now] */
+  async function sweepTaskWorktrees(now = Date.now()) {
+    if (!taskWorktrees) return 0;
+    const cutoff = new Date(now - 7 * 24 * 60 * 60 * 1000).toISOString();
+    let count = 0;
+    for (const taskId of store.releasableTaskWorktrees(cutoff)) {
+      const current = store.taskById(taskId);
+      const worktree = current?.worktree;
+      // A task may have been retried since the query while another release
+      // was in flight. Recheck the current retention deadline before locking.
+      if (!worktree || (current.status !== "done" &&
+        (current.status !== "failed" || !worktree.terminalAt || worktree.terminalAt > cutoff))) continue;
+      const before = worktree.releaseReason;
+      const outcome = await releaseTaskWorktree(taskId);
+      if (outcome.released) count += 1;
+      if (outcome.released || before !== outcome.task.worktree?.releaseReason) onTaskArtifactsReady?.(taskId);
+    }
+    return count;
+  }
+
+  return { start, abort, pause, history, whenQuiet, activeRuns, subscribe, closeSessions, releaseTaskWorktree, sweepTaskWorktrees };
 }

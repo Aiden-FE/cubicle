@@ -109,13 +109,19 @@ contextBridge.exposeInMainWorld("cubicle", {
     return ipcRenderer.invoke("cubicle:open-workspace", employeeId);
   },
 
-  /**
-   * Open an engine's BYOK config directory. Main derives the path from dataDir
-   * and the engine name; the renderer never supplies a path.
-   * @param {string} engine
-   * @returns {Promise<string>}
-   */
-  openEngineDir(engine) {
-    return ipcRenderer.invoke("cubicle:open-engine-dir", engine);
+  /** @returns {Promise<string | null>} */
+  pickWorkspaceFolder() {
+    return ipcRenderer.invoke("cubicle:pick-workspace-folder");
   },
+
+  /** @param {string} workspaceRoot @returns {Promise<{initialized: boolean, error?: string}>} */
+  confirmInitializeWorkspace(workspaceRoot) {
+    return ipcRenderer.invoke("cubicle:confirm-initialize-workspace", workspaceRoot);
+  },
+
+  /** @param {number} groupId @returns {Promise<string>} */
+  openProjectGroupWorkspace(groupId) {
+    return ipcRenderer.invoke("cubicle:open-project-group-workspace", groupId);
+  },
+
 });

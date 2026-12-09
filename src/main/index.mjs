@@ -9,8 +9,9 @@
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+import { realpath, stat } from "node:fs/promises";
 import { app, BrowserWindow, Menu, ipcMain, utilityProcess, dialog, shell } from "electron";
-import { employeeWorkspaceDir, engineConfigDir } from "../host/engine/paths.mjs";
+import { employeeWorkspaceDir } from "../host/engine/paths.mjs";
 
 import { createHostSupervisor } from "./supervisor.mjs";
 import { createEventCoalescer } from "./coalescer.mjs";
@@ -33,7 +34,7 @@ const bootStartMs = Date.now();
 if (process.env.CUBICLE_DATA_DIR) {
   app.setPath("userData", process.env.CUBICLE_DATA_DIR);
 } else {
-  app.setPath("userData", path.join(app.getPath("appData"), "cubicle"));
+  app.setPath("userData", path.join(app.getPath("appData"), "cubicle-embedded"));
 }
 
 if (process.env.CUBICLE_PROBE_USERDATA) {
@@ -131,10 +132,10 @@ const supervisor = createHostSupervisor({
       stdio: "pipe",
       env: { ...process.env, CUBICLE_DATA_DIR: dataDir },
     });
-    // 票 10: record who we just spawned — if THIS app is force-killed, the
-    // orphaned host is still holding the SQLite WAL; the next launch's
-    // sweepCrashResidue reads this line and kills it before spawning a new one.
-    recordHostPid({ dataDir, pid: child.pid });
+    // Electron publishes the process ID on `spawn`. Record it before a crash
+    // can leave this utility process or its tool commands running.
+    if (child.pid) recordHostPid({ dataDir, pid: child.pid });
+    else child.once("spawn", () => recordHostPid({ dataDir, pid: child.pid }));
     // Host stderr → <dataDir>/agenthost.log, so a silent crash leaves evidence.
     child.stderr?.on("data", (chunk) => {
       try {
@@ -288,13 +289,94 @@ ipcMain.handle("cubicle:open-workspace", (event, employeeId) => {
   return shell.openPath(dir);
 });
 
-/** Open the engine's BYOK config directory (the renderer never supplies a path). */
-ipcMain.handle("cubicle:open-engine-dir", (event, engine) => {
-  if (event.senderFrame !== mainWindow?.webContents.mainFrame) return "forbidden";
-  if (typeof engine !== "string" || !/^[a-z0-9-]+$/i.test(engine)) return "invalid_engine";
-  const dir = engineConfigDir(resolveDataDir(), engine);
-  mkdirSync(dir, { recursive: true });
-  return shell.openPath(dir);
+ipcMain.handle("cubicle:pick-workspace-folder", async (event) => {
+  const owner = mainWindow;
+  if (!owner || event.senderFrame !== owner.webContents.mainFrame) throw new Error("无法在此窗口选择工作区");
+  const result = await dialog.showOpenDialog(owner, {
+    title: "选择 Git 工作区",
+    buttonLabel: "选择目录",
+    properties: ["openDirectory"],
+  });
+  return result.canceled ? null : result.filePaths[0] ?? null;
+});
+
+let workspaceInitializationPending = false;
+
+ipcMain.handle("cubicle:confirm-initialize-workspace", async (event, workspaceRoot) => {
+  const owner = mainWindow;
+  const frame = event.senderFrame;
+  if (!owner || owner.isDestroyed() || frame !== owner.webContents.mainFrame) {
+    return { initialized: false, error: "无法在此窗口初始化工作区" };
+  }
+  if (typeof workspaceRoot !== "string" || !path.isAbsolute(workspaceRoot) || /[\u0000\r\n]/.test(workspaceRoot)) {
+    return { initialized: false, error: "请选择有效的绝对目录路径" };
+  }
+  if (workspaceInitializationPending) {
+    return { initialized: false, error: "已有工作区初始化正在确认，请稍后再试" };
+  }
+  workspaceInitializationPending = true;
+  try {
+    let directory;
+    try {
+      directory = await realpath(workspaceRoot);
+      if (!path.isAbsolute(directory) || /[\u0000\r\n]/.test(directory) || !(await stat(directory)).isDirectory()) {
+        return { initialized: false, error: "工作区路径必须指向有效目录" };
+      }
+    } catch {
+      return { initialized: false, error: "无法读取工作区，请确认目录仍存在并可访问" };
+    }
+    if (mainWindow !== owner || owner.isDestroyed() || frame !== owner.webContents.mainFrame) return { initialized: false };
+    const { response } = await dialog.showMessageBox(owner, {
+      type: "question",
+      title: "初始化 Git 工作区",
+      message: "要在此空目录初始化 Git 仓库吗？",
+      detail: `${directory}\n\n确认后会在这个目录创建 Git 仓库，并继续保存项目组。`,
+      buttons: ["取消", "初始化并继续"],
+      defaultId: 0,
+      cancelId: 0,
+      noLink: true,
+    });
+    if (response !== 1 || mainWindow !== owner || owner.isDestroyed() || frame !== owner.webContents.mainFrame) {
+      return { initialized: false };
+    }
+    const currentDirectory = await realpath(workspaceRoot).catch(() => null);
+    if (currentDirectory === null || path.relative(directory, currentDirectory) !== "") {
+      return { initialized: false, error: "工作区目录已变更，请重新选择目录" };
+    }
+    await invokeHost("projectGroup.initWorkspace", { workspaceRoot: directory });
+    return { initialized: true };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "";
+    const detail = message.startsWith("host_")
+      ? "后台服务暂时无法完成初始化，请稍后重试"
+      : message.replace(/^[a-z_]+:\s+/, "");
+    return { initialized: false, error: detail || "无法初始化 Git 工作区" };
+  } finally {
+    workspaceInitializationPending = false;
+  }
+});
+
+// Resolve the binding through AgentHost. The renderer supplies a group ID.
+ipcMain.handle("cubicle:open-project-group-workspace", async (event, groupId) => {
+  if (event.senderFrame !== mainWindow?.webContents.mainFrame) return "无法在此窗口打开工作区";
+  if (!Number.isSafeInteger(groupId) || groupId <= 0) return "项目组无效";
+  let snapshot;
+  try {
+    snapshot = /** @type {{ groups: { id: number, workspaceRoot: string | null }[] }} */ (await invokeHost("office.get"));
+  } catch {
+    return "无法读取项目组工作区，请稍后重试";
+  }
+  const workspaceRoot = snapshot.groups.find((group) => group.id === groupId)?.workspaceRoot;
+  if (!workspaceRoot || !path.isAbsolute(workspaceRoot)) return "项目组尚未绑定 Git 工作区";
+  try {
+    const directory = await realpath(workspaceRoot);
+    if (path.relative(workspaceRoot, directory) !== "" || !(await stat(directory)).isDirectory()) {
+      return "工作区目录已变更，请重新绑定";
+    }
+    return await shell.openPath(directory);
+  } catch {
+    return "无法打开工作区，请确认目录仍存在";
+  }
 });
 
 /** @type {Map<string, { resolve: (payload: unknown) => void, reject: (err: Error) => void, timer: NodeJS.Timeout }>} */
@@ -381,8 +463,14 @@ async function askExitChoice(spec) {
 
 const exitCoordinator = createExitCoordinator({
   showMessageBox: askExitChoice,
+  hasActiveRuns: async () => {
+    if (supervisor.pid === null) return false;
+    const status = /** @type {{ hasActiveRuns?: unknown } | null} */ (await invokeHost("host.exitStatus", {}, 2000));
+    if (typeof status?.hasActiveRuns !== "boolean") throw new Error("invalid_exit_status");
+    return status.hasActiveRuns;
+  },
   pauseAll: () => invokeHost("host.pauseAll", {}, 15_000),
-  awaitQuiet: () => invokeHost("host.awaitQuiet", {}, 30 * 60 * 1000),
+  awaitQuiet: () => supervisor.pid === null ? Promise.resolve() : invokeHost("host.awaitQuiet", {}, 30 * 60 * 1000),
   allowQuit: () => {
     if (mainWindow && !mainWindow.isDestroyed()) mainWindow.destroy();
     // e2e：runner 自己决定何时以什么码下线（app.exit），窗口销毁本身已证明

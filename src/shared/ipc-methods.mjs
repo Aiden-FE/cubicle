@@ -16,15 +16,12 @@ export const RENDERER_METHODS = new Set([
   "office.setActive",
   "company.create",
   "projectGroup.create",
+  "projectGroup.setWorkspace",
   "role.list",
   "employee.list",
+  "employee.capabilities",
   "employee.hire",
-  "employee.setEngine",
   "employee.update",
-  "engine.list",
-  "engine.enable",
-  "engine.probe",
-  "engine.overview",
   "model.library",
   "model.provider.save",
   "model.provider.delete",
@@ -45,6 +42,9 @@ export const RENDERER_METHODS = new Set([
   "task.detail",
   "task.extendBudget",
   "task.gitAudit",
+  "task.releaseWorktree",
+  "settings.gitIdentity.get",
+  "settings.gitIdentity.set",
   "task.interrupted.list",
   "task.resume",
   "task.rerun",
@@ -52,11 +52,12 @@ export const RENDERER_METHODS = new Set([
   "schedule.get",
   "schedule.set",
   "duty.override",
-  // 票 a03: 学院浮层 — 列表 / 装 / 下发（写入全部经 vendored Neo CLI）。
+  // 学院浮层：查看和刷新清单，安装资源版本，保存角色。
   "academy.snapshot",
+  "academy.refresh",
+  "academy.role.save",
   "academy.install",
-  "academy.dispatch",
 ]);
 
 /** Main-process-only methods (never reachable from a renderer). */
-export const MAIN_ONLY_METHODS = new Set(["host.pauseAll", "host.awaitQuiet", "host.shutdown"]);
+export const MAIN_ONLY_METHODS = new Set(["host.exitStatus", "host.pauseAll", "host.awaitQuiet", "host.shutdown", "projectGroup.initWorkspace"]);

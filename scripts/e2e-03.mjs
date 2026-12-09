@@ -50,6 +50,7 @@ function launch(options) {
     // Keep the app under test (userData + Chromium cache + SQLite) inside
     // the workspace so the run is hermetic and re-runnable.
     env.CUBICLE_DATA_DIR = path.join(outDir, "data");
+    env.NEO_HOME = path.join(outDir, "neo");
     // Dev-harness only: in agent/service sessions the Chromium process
     // sandbox cannot come up (crashes with a breakpoint before JS runs).
     const extraFlags = process.env.CUBICLE_E2E_NO_SANDBOX === "0" ? [] : ["--no-sandbox"];

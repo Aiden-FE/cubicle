@@ -29,6 +29,8 @@ import {
   fingerprintHome,
   homeDirUntouched,
   bootAndShowOffice,
+  click,
+  typeInto,
   hireThroughWizard,
 } from "./e2e-harness.mjs";
 
@@ -36,7 +38,8 @@ const E2E_HIRE_A = "E2E 程序员甲";
 const E2E_HIRE_B = "E2E 程序员乙";
 
 /** Capability-manifest needles for step 2 (ticket 05 preset roster). */
-const MANIFEST_NEEDLES = ["人格", "技能", "工具", "引擎", "成本", "严谨务实", "git 工作流", "powershell", "pi · E2E Model", "50 万"];
+const MANIFEST_NEEDLES = ["系统提示词", "技能", "内置工具", "成本控制", "严谨务实", "powershell"];
+const CUSTOM_BUDGET = 42000;
 
 /**
  * @typedef {object} E2EContext
@@ -69,16 +72,27 @@ async function phaseHire(ctx) {
   if (!win) return { checks };
 
   const homeBefore = await fingerprintHome();
+  const contents = win.webContents;
+  async function configure() {
+    const ready = await waitFor(async () => await evalIn(contents, `document.querySelector('[data-testid="hire-next"]')?.disabled === false`), { timeoutMs: 4000 });
+    if (!ready) return false;
+    add("配能力步骤只展示能力设置，引擎留在第三步", await evalIn(contents, `!document.querySelector('[data-testid="hire-modal"]')?.innerText.includes('引擎')`));
+    await click(contents, '[data-testid="hire-custom-tools"]');
+    await click(contents, '[data-testid="hire-tool-powershell"]');
+    await typeInto(contents, '[data-testid="hire-token-budget"]', String(CUSTOM_BUDGET));
+    return true;
+  }
 
-  const first = await hireThroughWizard(win.webContents, {
+  const first = await hireThroughWizard(contents, {
     roleKey: "programmer",
     employeeName: E2E_HIRE_A,
     backFrom2: true,
     backFrom3: false,
     manifestNeedles: MANIFEST_NEEDLES,
+    configure,
   });
   add("点空工位打开招聘向导，角色库列出 3 个预设", first.opened && first.roleCount === 3, `roles=${first.roleCount}`);
-  add("能力清单展示人格、技能、工具、引擎与成本", first.manifestOk);
+  add("能力清单展示人格、技能、工具与成本", first.manifestOk);
   add("确认录用提交成功（向导关闭）", first.confirmed);
 
   const occupiedOne = await waitFor(async () => (await evalIn(win.webContents, OCCUPIED_DESK_COUNT_JS)) === 1, {
@@ -95,6 +109,7 @@ async function phaseHire(ctx) {
     employeeName: E2E_HIRE_B,
     backFrom2: false,
     backFrom3: true,
+    configure,
   });
   add("三步可前进/后退（2→1 与 3→2）", first.wentBack2 && second.wentBack3);
   const occupiedTwo = await waitFor(async () => (await evalIn(win.webContents, OCCUPIED_DESK_COUNT_JS)) === 2, {
@@ -115,6 +130,10 @@ async function phaseHire(ctx) {
     occupants[0].roleSnapshot.roleKey === "programmer" &&
     JSON.stringify(occupants[0].roleSnapshot) === JSON.stringify(occupants[1].roleSnapshot);
   add("两名员工快照同一角色、同一份冻结清单", snapshotsMatch, JSON.stringify(occupants.map((/** @type {any} */ o) => o?.name)));
+  add("录用保存了工具选择和单工单预算", occupants.length === 2 && occupants.every((/** @type {any} */ occupant) => {
+    const pins = occupant.roleSnapshot;
+    return pins.tools?.includes("read") && !pins.tools?.includes("powershell") && pins.cost.tokenBudgetPerTask === CUSTOM_BUDGET;
+  }));
 
   const homeAfter = await fingerprintHome();
   const untouched = Object.keys(homeBefore).every((dir) => homeDirUntouched(homeBefore[dir], homeAfter[dir]));

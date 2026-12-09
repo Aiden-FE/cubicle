@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "kind": "skill",
+  "id": "repository-review",
+  "version": "1.0.0",
+  "files": {
+    "SKILL.md": "---\nname: repository-review\ndescription: Review a Cubicle worktree before submitting a change.\n---\nInspect the Git diff from the work order's starting commit. Look for correctness regressions, missing tests, and changes outside the work order. Report what you verified and what remains untested."
+  }
+}

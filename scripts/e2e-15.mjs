@@ -26,7 +26,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { readJson, printChecks } from "./e2e-harness.mjs";
-import { startMockModelServer } from "./e2e-mock-model-server.mjs";
+import { contentText, startMockModelServer } from "./e2e-mock-model-server.mjs";
 import { seedModelLibrary } from "./e2e-models.mjs";
 import { removeTreeJunctionSafe } from "../src/host/academy/link-safe-remove.mjs";
 
@@ -209,6 +209,13 @@ contextChecks.push({
   name: `上下文(反): 对照角色的员工请求上下文不含 ${MARKER}`,
   ok: ctrlReqs.length > 0 && ctrlReqs.every((r) => !r.raw.includes(MARKER)),
   detail: ctrlReqs.length > 0 ? `req0 marker=${ctrlReqs[0].raw.includes(MARKER)}` : "no request",
+});
+const employeePrompt = "CUBICLE-EMPLOYEE-PROMPT-15";
+contextChecks.push({
+  name: "员工自定义提示词进入主员工的 system 消息，且对照员工不接收",
+  ok: mainReqs.length > 0 && mainReqs.every((request) => JSON.parse(request.raw).messages.some(
+    (/** @type {any} */ message) => message.role === "system" && contentText(message).includes(employeePrompt),
+  )) && ctrlReqs.length > 0 && ctrlReqs.every((request) => !request.raw.includes(employeePrompt)),
 });
 // 密钥卫生：原始请求里也不该被 neo 导出面塞进 mcp 密钥（materialize --no-auth + 导出剥离）
 contextChecks.push({
