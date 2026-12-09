@@ -1666,7 +1666,7 @@ test("票 10 task.resume：interrupted 任务走 09 resume 通道（追加会话
   const h = await withCrashService("resume");
   try {
     const task = h.store.createTask({
-      groupId: h.groupId, employeeId: h.employeeId, workspaceDir: "w",
+      groupId: h.groupId, employeeId: h.employeeId, workspaceDir: h.dataDir,
       title: "崩溃的慢活", goal: "慢", playbook: "free", acceptance: [], baseHead: "d".repeat(40),
     });
     const shaped = h.crash(task.id);
@@ -1698,7 +1698,7 @@ test("票 10 task.resume：指针已丢和下班中都被拒且不留悬挂会�
   const h = await withCrashService("resume-gates");
   try {
     const task = h.store.createTask({
-      groupId: h.groupId, employeeId: h.employeeId, workspaceDir: "w",
+      groupId: h.groupId, employeeId: h.employeeId, workspaceDir: h.dataDir,
       title: "崩溃的慢活", goal: "慢", playbook: "free", acceptance: [], baseHead: "d".repeat(40),
     });
     h.crash(task.id);
@@ -1722,7 +1722,7 @@ test("票 10 task.rerun：open 形状直接原合同再开工；续跑后崩溃�
   const h = await withCrashService("rerun");
   try {
     const task = h.store.createTask({
-      groupId: h.groupId, employeeId: h.employeeId, workspaceDir: "w",
+      groupId: h.groupId, employeeId: h.employeeId, workspaceDir: h.dataDir,
       title: "崩溃的慢活", goal: "慢", playbook: "free", acceptance: [], baseHead: "d".repeat(40),
     });
     h.crash(task.id);
@@ -1741,15 +1741,15 @@ test("票 10 task.rerun：open 形状直接原合同再开工；续跑后崩溃�
 
 test("票 10 rerun 的进行中形状（09 豁免：续跑后崩溃）：先落 failed（取消同边）再走 06 failed→running 出口", async () => {
   const dataDir = await mkdtemp(path.join(tmpdir(), "cubicle-rerun-shape-"));
+  const store = openStore({ dataDir });
   try {
-    const store = openStore({ dataDir });
-  seedTestLibrary(dataDir);
+    seedTestLibrary(dataDir);
     const group = store.officeSnapshot().groups[0];
     const programmer = /** @type {any} */ (store.listRoles().find((r) => r.key === "programmer"));
     const desk = store.listDesks({ groupId: group.id })[0];
     const employee = store.hireEmployee({ deskId: desk.id, roleId: programmer.id, name: "小程" }).employee;
     const task = store.createTask({
-      groupId: group.id, employeeId: employee.id, workspaceDir: "w",
+      groupId: group.id, employeeId: employee.id, workspaceDir: dataDir,
       title: "续跑后崩溃", goal: "慢", playbook: "free", acceptance: [], baseHead: "d".repeat(40),
     });
     // 摆出 09 豁免形状：任务停在 running；一轮 paused + 最近一轮 interrupted。
@@ -1795,9 +1795,9 @@ test("票 10 rerun 的进行中形状（09 豁免：续跑后崩溃）：先落 
     assert.deepEqual(store.listTaskSessions(task.id).map((s) => s.status), ["paused", "interrupted", "completed"]);
     const latest = /** @type {any} */ (store.latestRunForEmployee(employee.id));
     assert.ok(!String(latest.prompt).includes("中断"), "重跑不带续跑说明（原合同重发）");
-    store.close();
   } finally {
-    await rm(dataDir, { recursive: true, force: true });
+    store.close();
+    await rm(dataDir, { recursive: true, force: true, maxRetries: 5 });
   }
 });
 
@@ -1805,7 +1805,7 @@ test("票 10 task.abandon：中断任务落失败归档，历史（会话+产出
   const h = await withCrashService("abandon");
   try {
     const task = h.store.createTask({
-      groupId: h.groupId, employeeId: h.employeeId, workspaceDir: "w",
+      groupId: h.groupId, employeeId: h.employeeId, workspaceDir: h.dataDir,
       title: "崩溃的慢活", goal: "慢", playbook: "free", acceptance: [], baseHead: "d".repeat(40),
     });
     const shaped = h.crash(task.id);
@@ -1824,7 +1824,7 @@ test("票 10 task.abandon：中断任务落失败归档，历史（会话+产出
 
     // 从没中断过的待办也不能「放弃」——这道门只属于中断形状。
     const fresh = shaped.store.createTask({
-      groupId: h.groupId, employeeId: h.employeeId, workspaceDir: "w",
+      groupId: h.groupId, employeeId: h.employeeId, workspaceDir: h.dataDir,
       title: "从没开工", goal: "g", playbook: "free", acceptance: [], baseHead: "e".repeat(40),
     });
     const freshAbandon = service.handle(createInvoke("v3", "task.abandon", { taskId: fresh.id }));
@@ -1838,7 +1838,7 @@ test("票 10 task.detail 带中断判决：工单台详情据此渲染三选（c
   const h = await withCrashService("detail-verdict");
   try {
     const task = h.store.createTask({
-      groupId: h.groupId, employeeId: h.employeeId, workspaceDir: "w",
+      groupId: h.groupId, employeeId: h.employeeId, workspaceDir: h.dataDir,
       title: "崩溃的慢活", goal: "慢", playbook: "free", acceptance: [], baseHead: "d".repeat(40),
     });
     const shaped = h.crash(task.id, "codex");
