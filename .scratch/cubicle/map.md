@@ -28,6 +28,7 @@
 
 ## Decisions so far
 
+- [Cubicle 应用更新](issues/18-desktop-app-updates.md) 在设置中检查和下载更新，由用户确认重启安装。Windows x64 发布 NSIS 安装包，macOS Intel x64 继续发布无签名应用并校验更新 ZIP 的独立签名。失败时可打开 GitHub 最新 Release。
 - [内置 pi、Cubicle 学院与 Git 工单](issues/17-embedded-pi-academy-git.md) 为当前产品决策。以随包 pi 接替多引擎，以 Cubicle 学院接替 Neo 依赖，以每工单 Git worktree 隔离和回收工作区。涉及引擎、学院和 Git 的 v1 条目保留为历史。
 
 - [pi 内核嵌入](issues/03-pi-embedding.md): 用 `@earendil-works/pi` 的 SDK 形态嵌入，独立 session 目录即可与用户本机配置隔离；但 pi **没有子 agent、没有 agent 间消息**，多员工协作必须在应用层自建调度器。**（2026-11-05 修订：用户改为不内置、不绑定，pi 降级为可选引擎之一，见 14 / 15 票。）**
@@ -54,7 +55,7 @@
 - **账号体系**：微信扫码（开放平台资质与审核）、邮箱登录、设备与会话管理。
 - **跨设备同步**：同步粒度（配置？任务？产出？）、冲突解决、后端选型与成本。
 - **美术资产管线**：spritesheet 规范、AI 生成与外包的取舍、换装。
-- **分发与更新**：安装包、代码签名、自动更新、崩溃上报。
+- **分发**：Windows 代码签名、崩溃上报。
 - **插件与市场**：角色包 / 技能包 / MCP 的打包格式与分发；**自定义 tool 的代码扩展**也在此（05 票 v1 明确不开放——jiti 任意代码执行兜不住）。其中「员工学院」部分已兑现，见 [`.scratch/academy/map.md`](../academy/map.md)。
 - **角色库扩展**：文案 / 数据分析等预设角色与角色编辑器（05 票 Answer 已定 v1 三个）。
 - **可观测性与成本**：任务失败重试、日志、token 成本面板。

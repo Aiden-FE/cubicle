@@ -19,6 +19,7 @@ import { createExitCoordinator } from "./exit-coordinator.mjs";
 import { createSingleInstanceGuard, focusMainWindow } from "./single-instance.mjs";
 import { readPackageVersion, resolveAboutVersion } from "./app-version.mjs";
 import { recordHostPid, sweepCrashResidue } from "./crash-residue.mjs";
+import { registerAppUpdates } from "./update-ipc.mjs";
 import { RENDERER_METHODS } from "../shared/ipc-methods.mjs";
 import { createInvoke, createEvent, createErrorReply, parseEnvelope, TOPICS } from "../shared/envelope.mjs";
 
@@ -429,7 +430,7 @@ function invokeHost(method, payload = {}, timeoutMs = 15_000) {
  * 单测钉死）。e2e 用 CUBICLE_E2E_EXIT_CHOICE 模拟人手点击：先把实际展示的
  * 三选记录到证据文件，再按指定序号选择 — 对话框本身是真的，只是手指是脚本。
  *
- * @param {{ buttons: string[], detail: string }} spec
+ * @param {{ buttons: string[], detail: string, message?: string }} spec
  */
 async function askExitChoice(spec) {
   const scripted = e2eEnabled && process.env.CUBICLE_E2E_EXIT_CHOICE !== undefined;
@@ -452,7 +453,7 @@ async function askExitChoice(spec) {
     buttons: spec.buttons,
     defaultId: 1,
     cancelId: 2,
-    message: "要退出 Cubicle 吗？",
+    message: spec.message ?? "要退出 Cubicle 吗？",
     detail: spec.detail,
   };
   const result = mainWindow && !mainWindow.isDestroyed()
@@ -488,6 +489,38 @@ const exitCoordinator = createExitCoordinator({
 
 app.whenReady().then(async () => {
   if (instanceGuard.role !== "primary") return; // second instance: the holder owns the data dir — do NOT sweep, do NOT spawn
+  await registerAppUpdates({
+    dataDir: resolveDataDir(),
+    enabled: app.isPackaged && !e2eEnabled,
+    getWindow: () => mainWindow,
+    async requestInstall(install) {
+      if (supervisor.state !== "online") throw new Error("暂时无法确认员工任务状态，请稍后重试。");
+      const preparingHost = supervisor.pid;
+      try {
+        const launched = await exitCoordinator.requestUpdate(async () => {
+          if (supervisor.state !== "online" || supervisor.pid !== preparingHost) {
+            throw new Error("暂时无法确认员工任务已收尾，请稍后重试。");
+          }
+          try {
+            await supervisor.stop({ requireExit: true });
+            await install();
+          } catch (error) {
+            supervisor.start();
+            throw error;
+          }
+        }, (pause) => invokeHost("host.prepareUpdate", { pause }, pause ? 120_000 : 30 * 60_000));
+        // The host is already stopped. Exit directly so the installer can
+        // proceed without re-entering the normal window-close coordinator.
+        if (launched) setImmediate(() => app.exit(0));
+        return launched;
+      } catch (error) {
+        if (supervisor.pid === preparingHost) await invokeHost("host.cancelUpdate", {}, 2_000).catch(() => {});
+        throw error;
+      }
+    },
+  }).catch((error) => {
+    process.stderr.write(`Cubicle app updates: ${String(error)}\n`);
+  });
   // Open the window first: the crash sweep spawns one PowerShell probe per
   // ledger entry and must never be what keeps the user staring at no window.
   createMainWindow();

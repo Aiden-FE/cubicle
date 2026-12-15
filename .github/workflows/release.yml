@@ -2,11 +2,8 @@
 #
 # 触发：
 #   - push tag v*（主入口）：tag 必须与 package.json 的 version lockstep 一致；
-#   - workflow_dispatch（重跑）：按输入的 tag 重出包，不再校验 lockstep 之外的东西。
-# 流程与票 13 的打包决策一致：target = dir（便携目录），CI 负责压成 zip 作为
-# Release 资产；不做 nsis/dmg（本机与 CI 都免签名、免安装器，验收 = 解包即跑）。
-# mac 构建未签名：CSC_IDENTITY_AUTO_DISCOVERY=false，验收机器按
-# docs/release-mac-intel.md 处理 quarantine。
+#   - workflow_dispatch（重跑）：从输入的 tag 构建。留空仅构建和验收。
+# Windows 发布 NSIS 安装包。macOS 发布无签名应用，更新 ZIP 使用独立签名。
 name: Release
 
 on:
@@ -29,13 +26,17 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
       - name: version lockstep（tag v* == package.json version）
-        if: github.ref_type == 'tag'
-        run: node -e "const v=require('./package.json').version;const t=process.env.GITHUB_REF_NAME;if(t!=='v'+v){console.error('tag '+t+' != v'+v);process.exit(1)}"
+        if: github.ref_type == 'tag' || inputs.tag != '' && github.event_name == 'workflow_dispatch'
+        env:
+          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+        run: node -e "const v=require('./package.json').version;const t=process.env.RELEASE_TAG;if(t!=='v'+v){console.error('tag '+t+' != v'+v);process.exit(1)}"
       - run: npm ci
       - run: npm run check
       - run: npm run build:renderer
@@ -45,24 +46,25 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
       - run: npm ci
       - run: npm run build:renderer
-      - run: npx electron-builder --win --x64 --dir
+      - run: npx electron-builder --win nsis --x64 --publish never
       - run: node scripts/vendor-git.mjs --verify dist/package/win-unpacked/resources
       - run: npm run e2e:embedded -- --packaged ${{ (github.ref_type == 'tag' || inputs.live_catalog) && '--live-catalog' || '' }}
-      - name: zip win-unpacked
-        shell: pwsh
-        run: |
-          Compress-Archive -Path dist/package/win-unpacked/* `
-            -DestinationPath Cubicle-win-x64.zip
       - uses: actions/upload-artifact@v4
         with:
           name: cubicle-win-x64
-          path: Cubicle-win-x64.zip
+          if-no-files-found: error
+          path: |
+            dist/package/Cubicle-Setup-*-x64.exe
+            dist/package/Cubicle-Setup-*-x64.exe.blockmap
+            dist/package/latest.yml
 
   build-macos:
     needs: verify
@@ -71,23 +73,46 @@ jobs:
       CSC_IDENTITY_AUTO_DISCOVERY: "false"
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
       - run: npm ci
       - run: npm run build:renderer
-      - run: npx electron-builder --mac --x64 --dir
+      - name: Package unsigned Cubicle.app
+        env:
+          CUBICLE_MAC_UPDATE_PUBLIC_KEY: ${{ vars.CUBICLE_MAC_UPDATE_PUBLIC_KEY }}
+          RELEASING: ${{ github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && inputs.tag != '') }}
+        run: |
+          if [[ "$RELEASING" == true && -z "$CUBICLE_MAC_UPDATE_PUBLIC_KEY" ]]; then
+            echo 'Configure the CUBICLE_MAC_UPDATE_PUBLIC_KEY repository variable.' >&2
+            exit 1
+          fi
+          npx electron-builder --mac --x64 --dir --publish never
       - run: node scripts/vendor-git.mjs --verify dist/package/mac/Cubicle.app/Contents/Resources
       - run: npm run e2e:embedded -- --packaged ${{ (github.ref_type == 'tag' || inputs.live_catalog) && '--live-catalog' || '' }}
+      - name: Verify the packaged macOS upgrade
+        run: node scripts/e2e-update-mac.mjs
       - name: zip mac/Cubicle.app
         run: |
           cd dist/package/mac
           ditto -c -k --keepParent Cubicle.app ../../../Cubicle-mac-x64.zip
+      - name: Sign the macOS update ZIP
+        if: github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && inputs.tag != '')
+        env:
+          CUBICLE_MAC_UPDATE_PRIVATE_KEY: ${{ secrets.CUBICLE_MAC_UPDATE_PRIVATE_KEY }}
+        run: |
+          node scripts/sign-mac-update.mjs "$(node -p 'require("./package.json").version')" \
+            Cubicle-mac-x64.zip dist/package/mac/Cubicle.app/Contents/Resources/mac-update-public.pem
       - uses: actions/upload-artifact@v4
         with:
           name: cubicle-mac-x64
-          path: Cubicle-mac-x64.zip
+          if-no-files-found: error
+          path: |
+            Cubicle-mac-x64.zip
+            Cubicle-mac-x64.zip.sig
 
   release:
     if: github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && inputs.tag != '')
@@ -99,6 +124,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          ref: ${{ inputs.tag || github.ref }}
       - uses: actions/download-artifact@v4
         with:
           pattern: 'cubicle-*'
@@ -106,19 +132,20 @@ jobs:
       - name: release notes（自上个 tag 以来的提交）
         id: notes
         run: |
-          PREV=$(git describe --tags --abbrev=0 "${GITHUB_REF_NAME}^" 2>/dev/null || echo "")
+          PREV=$(git describe --tags --abbrev=0 HEAD^ 2>/dev/null || echo "")
           {
             echo "## 安装与验收"
             echo ""
-            echo "- Windows：解压 \`Cubicle-win-x64.zip\`，双击 \`cubicle.exe\`（或 \`Start-Cubicle.ps1\`）。"
-            echo "- macOS Intel：解压 \`Cubicle-mac-x64.zip\`，首次运行按 quarantine 处理（未签名），要求 macOS Ventura+。见 docs/release-mac-intel.md。"
+            echo "- Windows x64：运行 \`Cubicle-Setup-*-x64.exe\`。旧便携版请先退出，然后安装此版本。"
+            echo "- macOS Intel：解压 \`Cubicle-mac-x64.zip\`，将 Cubicle.app 放入应用程序文件夹。若启动被拦截，到系统设置的「隐私与安全性」选择「仍要打开」。要求 macOS Ventura 或更新版本。"
+            echo "- 首次升级到支持应用内更新的版本，请手动下载安装。"
             echo ""
             if [ -n "$PREV" ]; then
               echo "## 自 $PREV 以来的变更"
-              git log --pretty='- %s' "$PREV..${GITHUB_REF_NAME}"
+              git log --pretty='- %s' "$PREV..HEAD"
             else
               echo "## 首个发布"
-              git log --pretty='- %s' "${GITHUB_REF_NAME}" | head -40
+              git log --pretty='- %s' -40 HEAD
             fi
           } > RELEASE_NOTES.md
           cat RELEASE_NOTES.md
@@ -126,6 +153,10 @@ jobs:
         with:
           tag_name: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag }}
           body_path: RELEASE_NOTES.md
+          fail_on_unmatched_files: true
           files: |
-            Cubicle-win-x64.zip
+            Cubicle-Setup-*-x64.exe
+            Cubicle-Setup-*-x64.exe.blockmap
+            latest.yml
             Cubicle-mac-x64.zip
+            Cubicle-mac-x64.zip.sig

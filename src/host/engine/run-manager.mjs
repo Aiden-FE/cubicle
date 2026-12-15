@@ -123,6 +123,7 @@ export function createRunManager({
   const lastRunEvents = new Map();
   /** @type {Array<(value?: unknown) => void>} */
   let quietWaiters = [];
+  let acceptingRuns = true;
   /** Artifact/status writes that outlive the run event (async git): whenQuiet waits for them. */
   /** @type {Set<Promise<unknown>>} */
   const pendingSideEffects = new Set();
@@ -364,6 +365,7 @@ export function createRunManager({
    * @returns {{ run: RunRow, session: EmployeeSessionRow }}
    */
   function start({ employeeId, text, task, resume, probe = false }) {
+    if (!acceptingRuns) throw appError("update_pending", "Cubicle 正在准备更新，暂时无法开始新的执行。");
     if (typeof employeeId !== "number" || !Number.isInteger(employeeId) || employeeId <= 0) {
       throw appError("invalid_payload", "employeeId must be a positive integer");
     }
@@ -804,5 +806,9 @@ export function createRunManager({
     return count;
   }
 
-  return { start, abort, pause, history, whenQuiet, activeRuns, subscribe, closeSessions, releaseTaskWorktree, sweepTaskWorktrees };
+  return {
+    start, abort, pause, history, whenQuiet, activeRuns, subscribe, closeSessions, releaseTaskWorktree, sweepTaskWorktrees,
+    /** @param {boolean} accepting */
+    setAcceptingRuns(accepting) { acceptingRuns = accepting; },
+  };
 }

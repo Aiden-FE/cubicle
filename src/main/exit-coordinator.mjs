@@ -19,7 +19,7 @@
  *
  * @param {object} options
  * @param {{ buttons: string[], detail: string }} [options.dialog] 对话框文案（三选，顺序固定）
- * @param {(dialog: { buttons: string[], detail: string }) => Promise<number>} options.showMessageBox 真实宿主里是 dialog.showMessageBox
+ * @param {(dialog: { buttons: string[], detail: string, message?: string }) => Promise<number>} options.showMessageBox 真实宿主里是 dialog.showMessageBox
  * @param {() => Promise<boolean>} options.hasActiveRuns 查询所有公司的实时执行
  * @param {() => Promise<unknown>} options.pauseAll host.pauseAll — 下班落盘
  * @param {() => Promise<unknown>} options.awaitQuiet host.awaitQuiet — 等所有 run 收尾
@@ -33,6 +33,27 @@ export function createExitCoordinator({ dialog, showMessageBox, hasActiveRuns, p
   };
   let prompting = false;
   let exiting = false;
+
+  /** @param {() => Promise<void>} install @param {(pause: boolean) => Promise<unknown>} [prepare] */
+  async function requestUpdate(install, prepare = (pause) => pause ? pauseAll() : awaitQuiet()) {
+    if (exiting || prompting) return false;
+    prompting = true;
+    try {
+      const active = await hasActiveRuns();
+      const choice = active ? await showMessageBox({
+        buttons: ["暂停任务并更新", "等任务完成", "取消"],
+        message: "要重启并更新 Cubicle 吗？",
+        detail: "还有员工在干活。可以等待任务完成，或先保存进度并暂停任务。",
+      }) : 1;
+      if (choice !== 0 && choice !== 1) return false;
+      await prepare(choice === 0);
+      await install();
+      exiting = true;
+      return true;
+    } finally {
+      prompting = false;
+    }
+  }
 
   /**
    * 窗口 close 事件的入口。返回 true = 已拦截（调用方要 preventDefault）。
@@ -86,6 +107,7 @@ export function createExitCoordinator({ dialog, showMessageBox, hasActiveRuns, p
 
   return {
     requestClose,
+    requestUpdate,
     /** 退出流程已经放行（window close 拦截器据此不再拦）。 */
     get exiting() {
       return exiting;

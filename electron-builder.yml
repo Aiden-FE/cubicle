@@ -1,10 +1,4 @@
-# electron-builder · 票 13 打包（方案 1）
-#
-# 目标 = dir（win-unpacked 便携目录）。本机选 dir 而不是 nsis/portable 的
-# 原因（票 Answer 有完整说明）：nsis 默认装 %LOCALAPPDATA%、portable 解包到
-# %TEMP%，本机的安全策略拒绝 electron.exe 在工作区外写任何文件，装了也起不
-# 来；dir 形态 = 把 win-unpacked 整目录复制到干净目录（tmp/pkg-clean/app）
-# 即「安装」，卸载 = 删目录，语义和验收一致。
+# Release uses NSIS on Windows. The local package script keeps --dir for smoke tests.
 appId: com.cubicle.desktop
 productName: Cubicle
 copyright: Cubicle
@@ -37,20 +31,31 @@ extraFiles:
 
 asar: true
 beforePack: ./scripts/vendor-git.mjs
+afterPack: ./scripts/update-resources.mjs
 
 win:
   target:
-    - dir
+    - nsis
   executableName: cubicle
+  publish:
+    provider: github
+    owner: Aiden-FE
+    repo: cubicle
   extraResources:
     - from: tmp/vendor-git/win32-x64
       to: git
+
+nsis:
+  oneClick: true
+  perMachine: false
+  artifactName: Cubicle-Setup-${version}-x64.${ext}
 
 # Release CI builds for Intel Mac with CSC_IDENTITY_AUTO_DISCOVERY=false.
 mac:
   target:
     - dir
   executableName: cubicle
+  identity: null
   extraResources:
     - from: tmp/vendor-git/darwin-x64
       to: git

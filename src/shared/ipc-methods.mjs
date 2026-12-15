@@ -60,4 +60,6 @@ export const RENDERER_METHODS = new Set([
 ]);
 
 /** Main-process-only methods (never reachable from a renderer). */
-export const MAIN_ONLY_METHODS = new Set(["host.exitStatus", "host.pauseAll", "host.awaitQuiet", "host.shutdown", "projectGroup.initWorkspace"]);
+export const MAIN_ONLY_METHODS = new Set([
+  "host.exitStatus", "host.pauseAll", "host.awaitQuiet", "host.prepareUpdate", "host.cancelUpdate", "host.shutdown", "projectGroup.initWorkspace",
+]);

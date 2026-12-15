@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import { AppUpdates } from "./AppUpdates.jsx";
 import { useDialog } from "./useDialog.js";
 
 /**
@@ -61,6 +62,7 @@ export function AboutPanel({ onClose = () => {}, embedded = false }) {
             <div className="about-meta">Electron {info.electron ?? "?"} · {info.packaged ? "安装包形态" : "开发形态"}</div>
             <div className="about-meta about-datadir" data-testid="about-datadir">数据目录 {info.dataDir}</div>
             <p className="about-tagline">一间看得见的办公室：AI 数字员工在工位上干活，你招聘、派活、验收。</p>
+            {embedded ? <AppUpdates /> : null}
           </>
         ) : (
           !error && <div className="task-empty">读取版本信息…</div>

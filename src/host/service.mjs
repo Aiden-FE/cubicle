@@ -1079,6 +1079,28 @@ export function createService({ store, hostInfo, runManager, git, duty, academy,
       await requireRunManager().whenQuiet();
       return { payload: { ok: true } };
     },
+
+    async "host.prepareUpdate"(payload) {
+      const manager = requireRunManager();
+      manager.setAcceptingRuns(false);
+      try {
+        if (/** @type {{pause?: boolean}} */ (payload)?.pause === true) {
+          if (!duty) throw appError("duty_unavailable", "上下班调度未启动");
+          await duty.pauseAll();
+          if (manager.activeRuns().length > 0) throw appError("update_pause_failed", "部分任务未能暂停，请稍后重试。");
+        }
+        await manager.whenQuiet();
+        return { payload: { ok: true } };
+      } catch (error) {
+        manager.setAcceptingRuns(true);
+        throw error;
+      }
+    },
+
+    "host.cancelUpdate"() {
+      requireRunManager().setAcceptingRuns(true);
+      return { payload: { ok: true } };
+    },
   };
 
   /**

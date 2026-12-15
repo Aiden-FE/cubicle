@@ -59,14 +59,27 @@ export function createHostSupervisor({
   let restartTimer = null;
   /** @type {unknown} */
   let startupTimer = null;
-  /** @type {unknown} */
-  let shutdownTimer = null;
+  /** @type {Promise<void> | null} */
+  let stopping = null;
   /** @type {Set<(status: HostStatus) => void>} */
   const listeners = new Set();
 
   function notify() {
     const status = { state, pid: child?.pid ?? null };
     for (const listener of listeners) listener(status);
+  }
+
+  /** @param {Promise<void>} exited */
+  async function waitForShutdown(exited) {
+    /** @type {NodeJS.Timeout | undefined} */
+    let timeout;
+    try {
+      await Promise.race([exited, new Promise((_, reject) => {
+        timeout = setTimeout(() => reject(new Error("无法确认 AgentHost 已退出，请稍后重试。")), shutdownGraceMs + 5_000);
+      })]);
+    } finally {
+      clearTimeout(timeout);
+    }
   }
 
   function spawn() {
@@ -80,6 +93,7 @@ export function createHostSupervisor({
       }, startupTimeoutMs);
     }
     child.on("message", (message) => {
+      if (child !== born) return;
       if (startupTimer !== null) {
         clearTimeoutFn(startupTimer);
         startupTimer = null;
@@ -94,14 +108,11 @@ export function createHostSupervisor({
       if (onMessage) onMessage(message);
     });
     child.on("exit", () => {
+      if (child !== born) return;
       child = null;
       if (startupTimer !== null) {
         clearTimeoutFn(startupTimer);
         startupTimer = null;
-      }
-      if (shutdownTimer !== null) {
-        clearTimeoutFn(shutdownTimer);
-        shutdownTimer = null;
       }
       // Pending main→host invokes belong to a process that no longer exists.
       // Without this, 「等完成」 waits out its 30-minute timeout while the
@@ -138,8 +149,7 @@ export function createHostSupervisor({
     },
 
     start() {
-      if (state !== "idle") return;
-      spawn();
+      if (state === "idle" || (state === "stopped" && !stopping)) spawn();
     },
 
     /**
@@ -148,10 +158,11 @@ export function createHostSupervisor({
      * stop() returned immediately, leaving the 600ms grace timer no chance to
      * run and the host's shutdown handshake unawaited.
      *
+     * @param {{requireExit?: boolean}} [options] updates wait for actual process exit
      * @returns {Promise<void>}
      */
-    stop() {
-      if (state === "stopped") return Promise.resolve();
+    stop({ requireExit = false } = {}) {
+      if (state === "stopped") return requireExit && stopping ? waitForShutdown(stopping) : Promise.resolve();
       state = "stopped";
       if (restartTimer !== null) {
         clearTimeoutFn(restartTimer);
@@ -164,18 +175,23 @@ export function createHostSupervisor({
       if (!child) return Promise.resolve();
       const dying = child;
       child = null;
-      return new Promise((resolve) => {
-        let settled = false;
-        const done = () => {
-          if (settled) return;
-          settled = true;
-          if (shutdownTimer !== null) {
-            clearTimeoutFn(shutdownTimer);
-            shutdownTimer = null;
-          }
-          resolve();
-        };
-        if (typeof dying.on === "function") dying.on("exit", done);
+      /** @type {unknown} */
+      let shutdownTimer = null;
+      const exited = new Promise((resolve) => {
+        dying.on("exit", () => {
+          if (shutdownTimer !== null) clearTimeoutFn(shutdownTimer);
+          stopping = null;
+          try { onExit?.(); } catch { /* continue shutdown */ }
+          resolve(undefined);
+        });
+      });
+      stopping = exited;
+      const killed = new Promise((resolve) => {
+        shutdownTimer = setTimeoutFn(() => {
+          shutdownTimer = null;
+          try { dying.kill(); } catch { /* already gone */ }
+          resolve(undefined);
+        }, shutdownGraceMs);
         // Ask the CLI host to reclaim engine children first, then kill after
         // a short grace so an uncooperative host still goes down. (票 04 duty.)
         if (typeof dying.postMessage === "function") {
@@ -185,16 +201,9 @@ export function createHostSupervisor({
             // postMessage on a dying channel is best-effort
           }
         }
-        shutdownTimer = setTimeoutFn(() => {
-          shutdownTimer = null;
-          try {
-            dying.kill();
-          } catch {
-            // already gone
-          }
-          done();
-        }, shutdownGraceMs);
       });
+      if (!requireExit) return Promise.race([exited, killed]);
+      return waitForShutdown(exited);
     },
 
     /**

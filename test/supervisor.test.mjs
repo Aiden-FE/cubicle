@@ -181,6 +181,25 @@ test("stop() resolves only after the host is gone", async () => {
   assert.equal(timers.pendingCount(), 0, "grace timer cleared by the exit");
 });
 
+test("更新必须等待旧宿主实际退出，之后才能重启宿主", async () => {
+  const { supervisor, children, timers } = setup();
+  supervisor.start();
+  children[0].child.emit("message", {});
+  let exited = false;
+  const stopped = supervisor.stop({ requireExit: true }).then(() => { exited = true; });
+  timers.runDue();
+  children[0].child.emit("message", {});
+  supervisor.start();
+  assert.equal(supervisor.state, "stopped");
+  assert.equal(children.length, 1);
+  assert.equal(exited, false);
+  children[0].child.emit("exit", 0);
+  await stopped;
+  supervisor.start();
+  assert.equal(children.length, 2);
+  assert.equal(supervisor.state, "starting");
+});
+
 test("a healthy restart cycle reports starting then online again", () => {
   const { supervisor, children, timers, statusLog } = setup();
   supervisor.start();

@@ -1,7 +1,7 @@
 {
   "name": "cubicle",
   "private": true,
-  "version": "0.1.1",
+  "version": "0.2.0",
   "type": "module",
   "description": "一间看得见的办公室：AI 数字员工在工位上干活，你招聘、派活、验收。",
   "engines": {
@@ -35,8 +35,10 @@
   },
   "dependencies": {
     "@earendil-works/pi-coding-agent": "1.8.0",
+    "electron-updater": "6.8.11",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
+    "semver": "7.7.4",
     "three": "^0.180.0",
     "yaml": "2.9.0"
   },
@@ -44,6 +46,7 @@
     "@types/node": "22.19.1",
     "@types/react": "^18.3.31",
     "@types/react-dom": "^18.3.7",
+    "@types/semver": "7.7.1",
     "@types/three": "^0.180.0",
     "@vitejs/plugin-react": "^4.7.0",
     "electron": "45.6.2",

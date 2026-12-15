@@ -105,6 +105,19 @@ contextBridge.exposeInMainWorld("cubicle", {
     return ipcRenderer.invoke("cubicle:app-info");
   },
 
+  /** @param {string} action @param {boolean} [value] */
+  appUpdates(action, value) {
+    return ipcRenderer.invoke("cubicle:app-updates", action, value);
+  },
+
+  /** @param {(state: unknown) => void} handler */
+  onAppUpdateState(handler) {
+    /** @param {import('electron').IpcRendererEvent} _event @param {unknown} state */
+    const listener = (_event, state) => handler(state);
+    ipcRenderer.on("cubicle:app-update-state", listener);
+    return () => ipcRenderer.removeListener("cubicle:app-update-state", listener);
+  },
+
   /**
    * Open an employee's workspace folder. The main process derives the path
    * from the employee id; the renderer never supplies a path.
