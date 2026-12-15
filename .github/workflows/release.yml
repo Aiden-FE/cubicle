@@ -134,6 +134,12 @@ jobs:
         run: |
           PREV=$(git describe --tags --abbrev=0 HEAD^ 2>/dev/null || echo "")
           {
+            echo "## 本版功能"
+            echo ""
+            echo "- 更新办公室 3D 场景和员工形象，保留工位交互。"
+            echo "- 招聘时可新建并使用自定义角色，配置提示词、技能和 MCP，按需开启或关闭 Pi 工具。"
+            echo "- 「设置 → 关于」可检查和下载更新，由用户确认重启安装。更新失败可打开 GitHub Release 手动下载。"
+            echo ""
             echo "## 安装与验收"
             echo ""
             echo "- Windows x64：运行 \`Cubicle-Setup-*-x64.exe\`。旧便携版请先退出，然后安装此版本。"
