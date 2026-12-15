@@ -479,10 +479,9 @@ export function createRunManager({
         store.recordTaskWorktree(taskId, { head: ready.head, releasedAt: null, reason: null });
       }
       if (runRef.finished || runRef.aborted) return;
-      const projectDir = worktree?.projectDir ?? session.workspaceDir;
       const configuredIdentity = gitExecution ? store.getGitIdentity() : undefined;
-      const gitIdentity = configuredIdentity && (worktree || existsSync(path.join(projectDir, ".git")))
-        ? await resolveGitIdentity(projectDir, configuredIdentity)
+      const gitIdentity = configuredIdentity && (worktree || existsSync(path.join(session.workspaceDir, ".git")))
+        ? await resolveGitIdentity(session.workspaceDir, configuredIdentity)
         : configuredIdentity;
       const toolEnv = gitIdentity && gitToolEnvironment(gitIdentity);
       if (runRef.finished || runRef.aborted) return;

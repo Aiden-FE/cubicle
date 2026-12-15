@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -61,6 +61,33 @@ test("busy or dirty worktrees are preserved; reopening after release uses the re
   assert.equal((await worktrees.status(task)).state, "released");
   assert.equal((await worktrees.ensure(task)).head, head);
   assert.equal(await readFile(output, "utf8"), "deliverable");
+});
+
+test("post-checkout failures stay visible on retry and preserve project hook output", async (t) => {
+  const { worktrees, projectDir, baseSha, plan } = await fixture(t);
+  const task = plan("checkout hook retry");
+  const hookDir = path.join(projectDir, ".git", "project-hooks");
+  const hook = path.join(hookDir, "post-checkout");
+  const output = path.join(task.workspaceDir, "hook-output.txt");
+  await mkdir(hookDir);
+  git(projectDir, "config", "--local", "core.hooksPath", hookDir.replaceAll("\\", "/"));
+  await writeFile(hook, "#!/bin/sh\nprintf 'project checkout failed\\n'\nexit 1\n");
+  await chmod(hook, 0o755);
+  await assert.rejects(worktrees.ensure(task), /project checkout failed/);
+  await assert.rejects(worktrees.ensure(task), /project checkout failed/);
+
+  await writeFile(hook, "#!/bin/sh\nprintf 'keep me' > hook-output.txt\nexit 1\n");
+  await assert.rejects(worktrees.ensure(task), { code: "worktree_git_failed" });
+  assert.equal(await readFile(output, "utf8"), "keep me");
+  await assert.rejects(worktrees.ensure(task), { code: "worktree_checkout_incomplete" });
+  assert.equal((await worktrees.release(task)).reason, "dirty");
+  assert.equal(await readFile(output, "utf8"), "keep me");
+
+  await rm(output);
+  await writeFile(hook, "#!/bin/sh\nprintf 'checkout completed' > hook-output.txt\n");
+  assert.equal((await worktrees.ensure(task)).head, baseSha);
+  assert.equal(await readFile(output, "utf8"), "checkout completed");
+  assert.equal((await worktrees.ensure(task)).head, baseSha);
 });
 
 test("release preserves ignored files and reports branch changes distinctly from missing directories", async (t) => {

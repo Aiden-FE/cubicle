@@ -7,6 +7,7 @@ import { appError } from "../../shared/apperror.mjs";
 const execFileAsync = promisify(execFile);
 const packagedModule = /\/app\.asar\//.test(import.meta.url);
 const resourceDirectory = process.resourcesPath ?? (packagedModule ? fileURLToPath(new URL("../../../../", import.meta.url)) : undefined);
+const nullDevice = process.platform === "win32" ? "NUL" : "/dev/null";
 
 /** @typedef {{ name: string, email: string }} GitIdentity */
 /** @typedef {{ resourcesPath?: string, packaged?: boolean, platform?: NodeJS.Platform, arch?: string }} GitLocation */
@@ -43,19 +44,27 @@ function validIdentity(value) {
   return { name: name.trim(), email: email.trim() };
 }
 
-/** @param {NodeJS.ProcessEnv} env */
-function withoutGitOverrides(env) {
-  return Object.fromEntries(Object.entries(env).filter(([key]) => !/^GIT_/i.test(key)));
+/** Remove inherited Git overrides and shell startup settings that can replace Git commands.
+ * @param {NodeJS.ProcessEnv} env
+ */
+export function withoutInheritedGitEnvironment(env) {
+  return Object.fromEntries(Object.entries(env).filter(([key]) =>
+    !/^(?:GIT_|BASH_FUNC_|BASH_ENV$|ENV$)/i.test(key)));
 }
 
 /** @param {NodeJS.ProcessEnv} env @param {string} gitExecutable */
 function gitEnvironment(env, gitExecutable) {
-  const scoped = withoutGitOverrides(env);
+  const scoped = withoutInheritedGitEnvironment(env);
   if (path.isAbsolute(gitExecutable)) {
     const key = Object.keys(scoped).find((entry) => process.platform === "win32" ? entry.toUpperCase() === "PATH" : entry === "PATH") ?? "PATH";
     scoped[key] = [path.dirname(gitExecutable), scoped[key]].filter(Boolean).join(path.delimiter);
   }
-  return scoped;
+  return {
+    ...scoped,
+    GIT_CONFIG_GLOBAL: nullDevice,
+    GIT_CONFIG_SYSTEM: nullDevice,
+    GIT_CONFIG_NOSYSTEM: "1",
+  };
 }
 
 /** Build the environment for a single employee execution. Never mutate process.env.
@@ -87,10 +96,7 @@ export async function runGit(args, cwd, { gitExecutable, identity, env = process
   try {
     const executable = gitExecutable ?? resolveGitExecutable();
     const scoped = identity ? gitToolEnvironment(identity, { gitExecutable: executable, env }) : gitEnvironment(env, executable);
-    const nullDevice = process.platform === "win32" ? "NUL" : "/dev/null";
-    const command = execFileAsync(executable, ["-C", cwd,
-      "-c", "core.quotepath=false", "-c", "core.fsmonitor=false", "-c", `core.hooksPath=${nullDevice}`,
-      "-c", "maintenance.auto=false", "-c", "gc.auto=0", ...args], {
+    const command = execFileAsync(executable, ["-C", cwd, ...args], {
       encoding: "utf8", windowsHide: true, timeout, maxBuffer: 8 * 1024 * 1024,
       env: { ...scoped, GIT_OPTIONAL_LOCKS: "0", GIT_NO_LAZY_FETCH: "1", GIT_TERMINAL_PROMPT: "0", LC_ALL: "C" },
     });

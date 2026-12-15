@@ -5,7 +5,7 @@
  */
 import test from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -327,13 +327,12 @@ test("real pi rejects malformed plugins and startup failures before asking the m
   }
 });
 
-test("real pi commits with the scoped Git identity in the employee workspace", async () => {
+test("real pi commits with the scoped identity and project hooks under isolated Git config", async () => {
   const { dir, dispose } = withDir("git-shell");
   const onWindows = process.platform === "win32";
   const shell = onWindows ? "powershell" : "bash";
-  const hookPath = onWindows ? "NUL" : "/dev/null";
   const model = await toolModel(shell, {
-    command: `git -c commit.gpgsign=false -c core.hooksPath=${hookPath} commit --allow-empty -m "SDK acceptance"`,
+    command: 'git commit --allow-empty -m "SDK acceptance"',
   });
   const oldGitDir = process.env.GIT_DIR;
   try {
@@ -341,13 +340,25 @@ test("real pi commits with the scoped Git identity in the employee workspace", a
     const session = sessionRow(dir, 1);
     const init = await runGit(["init", "--quiet", "--template="], session.workspaceDir);
     assert.equal(init.status, 0, init.stderr);
+    const xdgConfig = path.join(dir, "xdg-config");
+    mkdirSync(path.join(xdgConfig, "git"), { recursive: true });
+    writeFileSync(path.join(xdgConfig, "git", "config"), "[commit]\n\tgpgSign = true\n[gpg]\n\tprogram = no-cubicle-test-signer\n");
+    const hookDir = path.join(session.workspaceDir, ".git", "hooks");
+    mkdirSync(hookDir);
+    const hook = path.join(hookDir, "pre-commit");
+    writeFileSync(hook, "#!/bin/sh\nprintf 'project pre-commit' > project-hook.txt\n");
+    chmodSync(hook, 0o755);
+    const shellStartup = path.join(dir, "client-shell-init");
+    writeFileSync(shellStartup, "git() { return 1; }\n");
     const wrongGitDir = path.join(dir, "wrong-git-dir");
     process.env.GIT_DIR = wrongGitDir;
     const adapter = createPiAdapter({ dataDir: dir });
     const handle = await adapter.open({
       employee: { ...acceptanceEmployee, role: { manifest: { tools: [] } } },
       session, onEvent() {},
-      toolEnv: gitToolEnvironment({ name: "Cubicle SDK", email: "sdk@example.test" }),
+      toolEnv: gitToolEnvironment({ name: "Cubicle SDK", email: "sdk@example.test" }, {
+        env: { ...process.env, XDG_CONFIG_HOME: xdgConfig, BASH_ENV: shellStartup },
+      }),
     });
     try {
       await handle.prompt("Use the assigned tool.");
@@ -356,6 +367,7 @@ test("real pi commits with the scoped Git identity in the employee workspace", a
       const log = await runGit(["log", "-1", "--format=%an|%ae|%cn|%ce|%s"], session.workspaceDir);
       assert.equal(log.status, 0, `${log.stderr}\n${model.requests.at(-1)?.raw ?? ""}`);
       assert.equal(log.stdout.trim(), "Cubicle SDK|sdk@example.test|Cubicle SDK|sdk@example.test|SDK acceptance");
+      assert.equal(readFileSync(path.join(session.workspaceDir, "project-hook.txt"), "utf8"), "project pre-commit");
       assert.equal(process.env.GIT_DIR, wrongGitDir);
     } finally {
       await handle.retire();
