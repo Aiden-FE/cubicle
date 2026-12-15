@@ -1,15 +1,10 @@
 /**
- * Token readout — pure helpers for the three-level token visibility layer
- * (票 12 验收 3/4). The judgement mirrors host `cost/budget.mjs` (same 80%
- * ratio, same exhausted rule) — this is the display mirror, not a second
- * source of truth for gating; the GATE itself lives in the run manager.
+ * Token readout for the usage reported by completed runs.
  *
  * @typedef {object} TokenSummary
  * @property {boolean} [measured]
  * @property {number} [total]
  */
-
-export const WARN_RATIO = 0.8;
 
 /**
  * The honest three-state label: 未计量 (no usage ever reported) is NEVER a 0.
@@ -22,11 +17,11 @@ export function tokenText(summary) {
   return String(summary.total ?? 0);
 }
 
-/**
- * @param {number} used
- * @param {number | null | undefined} budget
- * @returns {"ok" | "warn" | "exhausted"}
- */
+// Kept for old data-view tests and third-party renderer extensions. The task
+// view no longer calls these helpers, and the host no longer enforces limits.
+export const WARN_RATIO = 0.8;
+
+/** @param {number} used @param {number | null | undefined} budget */
 export function budgetStateFor(used, budget) {
   if (typeof budget !== "number" || !Number.isFinite(budget) || budget <= 0) return "ok";
   if (used >= budget) return "exhausted";
@@ -34,15 +29,8 @@ export function budgetStateFor(used, budget) {
   return "ok";
 }
 
-/**
- * A task's budget marker from the detail payload: no bill (未计量) means no
- * marker — there is no number to judge, and guessing would lie.
- *
- * @param {{ tokens?: TokenSummary, budget?: number | null } | null | undefined} detail
- * @returns {"ok" | "warn" | "exhausted"}
- */
+/** @param {{ tokens?: TokenSummary, budget?: number | null } | null | undefined} detail */
 export function taskBudgetMarker(detail) {
-  if (!detail) return "ok";
-  if (!detail.tokens || detail.tokens.measured !== true) return "ok";
+  if (!detail?.tokens || detail.tokens.measured !== true) return "ok";
   return budgetStateFor(detail.tokens.total ?? 0, detail.budget);
 }

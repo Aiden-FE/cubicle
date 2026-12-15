@@ -83,16 +83,11 @@ function buildNameplate(name) {
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.anisotropy = 4;
 
+  const edge = new THREE.MeshStandardMaterial({ color: 0x957348, roughness: 0.48 });
+  const faceMaterial = new THREE.MeshStandardMaterial({ map: texture, roughness: 0.48 });
   const plaque = new THREE.Mesh(
-    new THREE.BoxGeometry(0.34, 0.1, 0.022),
-    [
-      new THREE.MeshStandardMaterial({ color: 0x8d7444, roughness: 0.5 }),
-      new THREE.MeshStandardMaterial({ color: 0x8d7444, roughness: 0.5 }),
-      new THREE.MeshStandardMaterial({ color: 0x8d7444, roughness: 0.5 }),
-      new THREE.MeshStandardMaterial({ color: 0x8d7444, roughness: 0.5 }),
-      new THREE.MeshStandardMaterial({ map: texture, roughness: 0.45, metalness: 0.1 }),
-      new THREE.MeshStandardMaterial({ color: 0x7d6739, roughness: 0.55 }),
-    ],
+    new THREE.BoxGeometry(0.34, 0.085, 0.018),
+    [edge, edge, edge, edge, faceMaterial, edge],
   );
   plaque.castShadow = true;
   plaque.rotation.x = -0.22;
@@ -186,22 +181,19 @@ export function Office3D({ desks, deskStates, onProject, offDuty = false, showNa
     renderer.setClearColor(0x000000, 0);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 0.95;
+    renderer.toneMappingExposure = 1.15;
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     hostEl.appendChild(renderer.domElement);
 
     const scene = new THREE.Scene();
-    scene.fog = new THREE.Fog(0xe8dfcf, 22, 42);
     const BASE_FOV = 34;
     const MIN_ZOOM = 1;
     const MAX_ZOOM = 4;
     const ZOOM_STEP = 1.25;
-    const CAMERA_DISTANCE = 17.5;
-    const BASE_TARGET = new THREE.Vector3(0, 0.75, 2.2);
-    // The room shell tops out around x=±4.7 and z=6.2. Keep the camera target
-    // inside the useful furniture band so a fully zoomed view never wanders
-    // into the empty world outside the dollhouse.
+    const CAMERA_DISTANCE = 16.8;
+    const BASE_TARGET = new THREE.Vector3(0, 0.91, 2.65);
+    // Keep the inspection target on the furnished part of the cutaway.
     const TARGET_BOUNDS = {
       minX: -4.25,
       maxX: 4.25,
@@ -212,33 +204,31 @@ export function Office3D({ desks, deskStates, onProject, offDuty = false, showNa
     };
     const camera = new THREE.PerspectiveCamera(BASE_FOV, 1, 0.1, 100);
     const target = BASE_TARGET.clone();
-    // rear-right, high oblique: employees are seen from behind and the whole
-    // 4×2 floor plan fits without cutting off the coffee/water corners.
-    const cameraDirection = new THREE.Vector3(0.38, 0.48, 0.79).normalize();
+    // High oblique view across the open side with room for both activity zones.
+    const cameraDirection = new THREE.Vector3(0.31, 0.54, 0.78).normalize();
     const cameraOffset = cameraDirection.clone().multiplyScalar(CAMERA_DISTANCE);
     camera.position.copy(target).add(cameraOffset);
     camera.lookAt(target);
     let zoom = MIN_ZOOM;
 
-    // Soft studio lighting. The room plate carries most of the colour; these
-    // lights give the mesh furniture readable form and contact shadows.
-    scene.add(new THREE.HemisphereLight(0xfff0d8, 0x3b3328, 1.35));
-    const sun = new THREE.DirectionalLight(0xffddb2, 2.2);
-    sun.position.set(-7, 11, 7);
+    // Cool skylight and a warm directional key give fabric and wood separate tones.
+    scene.add(new THREE.HemisphereLight(0xeaf6ff, 0x9a7d63, 1.55));
+    const sun = new THREE.DirectionalLight(0xffe6c6, 2.45);
+    sun.target.position.set(0, 0, 2.8);
+    sun.position.set(-5, 9, 6);
     sun.castShadow = true;
     sun.shadow.mapSize.set(2048, 2048);
-    sun.shadow.camera.left = -10;
-    sun.shadow.camera.right = 10;
-    sun.shadow.camera.top = 8;
-    sun.shadow.camera.bottom = -8;
-    sun.shadow.bias = -0.0005;
-    scene.add(sun);
-    const fill = new THREE.DirectionalLight(0xabc8d8, 0.7);
-    fill.position.set(9, 7, 3);
+    sun.shadow.camera.left = -7;
+    sun.shadow.camera.right = 7;
+    sun.shadow.camera.top = 6;
+    sun.shadow.camera.bottom = -6;
+    sun.shadow.camera.far = 24;
+    sun.shadow.normalBias = 0.015;
+    sun.shadow.bias = -0.00015;
+    scene.add(sun, sun.target);
+    const fill = new THREE.DirectionalLight(0xe4eeff, 1.05);
+    fill.position.set(7, 6, 2);
     scene.add(fill);
-    const windowLight = new THREE.PointLight(0xffd39a, 1.2, 18, 2);
-    windowLight.position.set(-3, 3, 0.5);
-    scene.add(windowLight);
 
     /** @type {Record<number, { x: number, y: number, width: number, height: number, hitLeft: number, hitTop: number, clipPath: string }>} */
     let projected = {};
@@ -458,8 +448,8 @@ export function Office3D({ desks, deskStates, onProject, offDuty = false, showNa
         if (phase === "to-target" || phase === "returning") {
           const elapsed = Math.max(0, now - started);
           const progress = Math.min(1, elapsed / walkMs);
-          const t = phase === "returning" ? 1 - progress : progress;
-          const point = pointAlongRoute(route, t);
+          const returning = phase === "returning";
+          const point = pointAlongRoute(route, progress, returning);
           x = point.x;
           z = point.z;
           y = RIG.standingHipY;
@@ -515,7 +505,7 @@ export function Office3D({ desks, deskStates, onProject, offDuty = false, showNa
             avatar.nameplate.texture?.dispose?.();
           }
           const plate = buildNameplate(occupant.name);
-          plate.group.position.set(layout.x + 0.52, 0.795, layout.z + 0.3);
+          plate.group.position.set(layout.x + 0.55, 0.82, layout.z + 0.325);
           plate.group.rotation.y = 0.16;
           scene.add(plate.group);
           avatar.nameplate = plate;
@@ -580,11 +570,14 @@ export function Office3D({ desks, deskStates, onProject, offDuty = false, showNa
       (/** @type {any} */ gltf) => {
         if (disposed) return;
         const model = gltf.scene;
+        const floor = model.getObjectByName("Floor");
+        const vista = model.getObjectByName("Vista");
         model.traverse((/** @type {any} */ node) => {
-          if (/** @type {any} */ (node).isMesh) {
-            node.castShadow = true;
-            node.receiveShadow = true;
-          }
+          if (!node.isMesh) return;
+          const isFloor = node.parent === floor;
+          const isVista = node.parent === vista;
+          node.castShadow = !isFloor && !isVista;
+          node.receiveShadow = !isVista;
         });
         scene.add(model);
         model.traverse((/** @type {any} */ node) => {

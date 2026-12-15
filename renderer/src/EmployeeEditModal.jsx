@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { EMPLOYEE_LOOKS, lookFor } from "./scene/employeeLook.js";
 import { LookGlyph, LookPicker } from "./LookPicker.jsx";
-import { EmployeeToolsField, TaskBudgetField, parseTokenBudget } from "./PersonnelLimits.jsx";
+import { EmployeeToolsField } from "./PersonnelLimits.jsx";
 import { PersonnelCapabilities, usePersonnelCapabilities } from "./PersonnelCapabilities.jsx";
 import { PersonnelDialog, RuntimeFields, chooseReasoning, compatibleModels, modelParts, reasoningLevels } from "./PersonnelDialog.jsx";
 
@@ -16,7 +16,6 @@ export function EmployeeEditModal({ employee, onClose, onSaved }) {
   const [modelRef, setModelRef] = useState(initialModelRef);
   const [reasoning, setReasoning] = useState(initialReasoning);
   const [tools, setTools] = useState(pins.tools ?? null);
-  const [budget, setBudget] = useState(String(pins.cost.tokenBudgetPerTask));
   const [library, setLibrary] = useState(/** @type {any} */ (null));
   const [runtimeError, setRuntimeError] = useState(/** @type {string | null} */ (null));
   const [error, setError] = useState(/** @type {string | null} */ (null));
@@ -44,8 +43,7 @@ export function EmployeeEditModal({ employee, onClose, onSaved }) {
   const levels = reasoningLevels(selectedModel);
   const runtimeChanged = modelRef !== initialModelRef || reasoning !== initialReasoning;
   const runtimeBlocked = runtimeChanged && !selectedModel;
-  const tokenBudget = parseTokenBudget(budget);
-  const capabilityBlocked = (draft.needsConfirmation && !draft.confirmed) || draft.hasUnavailableSelection || Boolean(draft.duplicateSkill) || draft.promptTooLong || tokenBudget === null;
+  const capabilityBlocked = (draft.needsConfirmation && !draft.confirmed) || draft.hasUnavailableSelection || Boolean(draft.duplicateSkill) || draft.promptTooLong;
   const nameChanged = name.trim() !== employee.name;
   const appearanceChanged = appearance !== initialLook.id;
   const portrait = EMPLOYEE_LOOKS.find((entry) => entry.id === appearance) ?? initialLook;
@@ -75,7 +73,6 @@ export function EmployeeEditModal({ employee, onClose, onSaved }) {
         ...(nameChanged ? { name: name.trim() } : {}),
         ...(appearanceChanged ? { appearance } : {}),
         ...(tools !== (pins.tools ?? null) ? { tools } : {}),
-        ...(tokenBudget !== pins.cost.tokenBudgetPerTask && tokenBudget !== null ? { tokenBudgetPerTask: tokenBudget } : {}),
         ...(runtimeChanged && selectedModel ? {
           ...modelParts(selectedModel.ref),
           reasoningEffort: chooseReasoning(levels, reasoning) || null,
@@ -154,7 +151,6 @@ export function EmployeeEditModal({ employee, onClose, onSaved }) {
           <span>更新到角色当前的学院版本</span>
         </label>
         <EmployeeToolsField prefix="employee-edit" defaults={draft.catalog?.tools ?? []} value={tools} onChange={setTools} disabled={busy || (!draft.catalog && tools === null)} />
-        <TaskBudgetField prefix="employee-edit" value={budget} onChange={setBudget} disabled={busy} />
       </div>
     </PersonnelDialog>
   );

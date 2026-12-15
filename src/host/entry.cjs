@@ -12,6 +12,11 @@ async function main() {
     throw new Error("CUBICLE_DATA_DIR is required");
   }
 
+  // Install Chromium-backed fetch before loading request clients. The host
+  // was forked with Cubicle's browser session, which owns proxy settings.
+  const { net } = require("electron");
+  globalThis.fetch = (input, init) => net.fetch(input instanceof URL ? input.href : input, init);
+
   // pi's SDK has global defaults for files such as MCP OAuth credentials.
   process.env.PI_CODING_AGENT_DIR = require("node:path").join(dataDir, "engines", "pi");
 

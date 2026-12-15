@@ -111,6 +111,31 @@ test("pointAlongRoute walks the polyline and faces down the path", () => {
   }
 });
 
+test("return walks face their direction of travel on every aisle segment", () => {
+  for (const target of TARGETS) {
+    for (let index = 0; index < DESK_LAYOUT.length; index += 1) {
+      const route = walkRouteFor(index, target);
+      let distance = 0;
+      for (let i = route.points.length - 1; i > 0; i -= 1) {
+        const from = route.points[i];
+        const to = route.points[i - 1];
+        const dx = to.x - from.x;
+        const dz = to.z - from.z;
+        const length = Math.hypot(dx, dz);
+        const point = pointAlongRoute(route, (distance + length / 2) / route.length, true);
+        const alignment = (-Math.sin(point.facing) * dx - Math.cos(point.facing) * dz) / length;
+        assert.ok(alignment > 0.999, `desk ${index}, ${target}, segment ${i}: dot=${alignment}`);
+        assert.ok(Math.hypot(point.x - (from.x + to.x) / 2, point.z - (from.z + to.z) / 2) < 1e-8);
+        distance += length;
+      }
+      const arrival = pointAlongRoute(route, 1, true);
+      const desk = DESK_LAYOUT[index];
+      assert.ok(Math.hypot(arrival.x - desk.x, arrival.z - (desk.z + ROOM.chairZ)) < 1e-8);
+      assert.equal(Math.abs(arrival.facing), 0, "faces the monitor on arrival");
+    }
+  }
+});
+
 test("clamping keeps out-of-range t inside the route", () => {
   const route = walkRouteFor(0, "water");
   assert.deepEqual(pointAlongRoute(route, -3), pointAlongRoute(route, 0));

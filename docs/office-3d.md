@@ -5,65 +5,35 @@ pre-rendered image in the normal path.
 
 ## Pipeline
 
+`office-scene.py` builds the design studio and exports `office.glb` to
+`renderer/public/office/`. The room uses a full-height window wall, a fluted
+materials library, two acoustic work zones, a coffee bar and a lounge. It uses
+Y-up coordinates in Blender and Three.js, so the exporter sets `export_yup=False`.
+Static parts are batched by zone and material. Each `Desk1_Furniture` through
+`Desk8_Furniture` node can be hidden independently when a project has fewer bays.
+
+From the repository root, with Blender available:
+
+```bash
+blender --background --python-exit-code 1 --python scripts/blender/office-scene.py
+blender --background --python-exit-code 1 --python scripts/blender/office-scene.py -- --backdrop
+npm run build:renderer
 ```
-scripts/blender/office-scene.py
-        │  blender --background --python scripts/blender/office-scene.py
-        ▼
-renderer/public/office/office.glb   (≈4.7 MB, materials only, no textures)
-        │  GLTFLoader
-        ▼
-renderer/src/scene/Office3D.jsx      (Three.js, camera + lights + avatars + screens)
-renderer/src/OfficeFloor.jsx         (DOM hit areas + empty-bay affordance projected over the canvas)
-renderer/src/scene/avatarRig.js      (jointed low-poly employee + seated/walk poses)
-renderer/src/scene/employeeLook.js   (the eight selectable looks)
-renderer/src/scene/navigation.js     (desk layout + aisle walk graph)
-```
 
-`scripts/blender/office-backdrop.py` is only the WebGL-failure fallback image
-(`renderer/public/office/backdrop.png`).
-
-## Editing the room
-
-- The scene is built from primitives and named objects; no external assets or
-  add-ons are required.
-- The Blender scene uses **Y up** (the same convention as Three.js). The glTF
-  exporter is called with `export_yup=False`; do not turn it on, or the room
-  will be rotated onto its side.
-- Desks are named `Desk1..Desk8_*` and laid out as two rows of four. The order
-  must match:
-  - `DESK_SLOTS` in `src/host/store.mjs`
-  - `DESK_LAYOUT` in `renderer/src/scene/Office3D.jsx`
-  - `DESK_Z = [1.55, 3.45]` / `DESK_X = [-3.45, -1.15, 1.15, 3.45]` in the
-    Blender script.
-- Coffee machine: left-front counter at `(-4.25, 4.8)`; water cooler: left-rear
-  plinth at `(-4.30, 2.14)`. The DOM amenity tags project these same anchors
-  from `Office3D.projectPoint`.
-- Re-export after editing:
-
-  ```bash
-  "C:/Program Files/Blender Foundation/Blender 5.3/blender.exe" \
-    --background --python scripts/blender/office-scene.py
-  ```
-
-- Rebuild the renderer (public assets are copied into `dist/renderer/office/`):
-
-  ```bash
-  npm run build:renderer
-  ```
+`--backdrop` renders the architecture to `renderer/public/office/backdrop.png`
+for the DOM/SVG fallback. `--preview` exports the model and renders the furnished
+room to `tmp/studio-preview.png`. Both images use the same architectural source.
 
 ## Live layers
 
-- **Three.js** owns the room, desks, chairs, coffee/water props, employees and
-  monitor textures.
-- **React DOM** owns the hit areas, nameplates, status lights, empty bay
-  affordances and amenity tags. Their positions come from projecting 3D
-  anchors (`Office3D -> onProject`), so the labels stay glued to the 3D room
-  at any window size. There are no state-text bubbles: posture animations,
-  monitor content and the status light communicate the state.
-- Monitor screens use a per-desk `CanvasTexture`; pass/fail/test states paint
-  the whole screen green/red/amber.
-- If WebGL or the GLB fails, `OfficeFloor` falls back to the 2D SVG workstation
-  art over `backdrop.png`; interaction and e2e selectors stay identical.
+- `Office3D.jsx` loads the model, lights the room and paints the monitor textures.
+  The desk coordinates come from `navigation.js` and match the order of
+  `DESK_SLOTS` in `src/host/store.mjs`. Keep the monitor surfaces aligned with the
+  live `0.78 × 0.43` planes centred at `(x, 1.15, z - 0.125)`.
+- `OfficeFloor.jsx` owns the projected click targets, keyboard interaction and
+  empty-bay affordances. Its SVG art covers the WebGL fallback.
+- `avatarRig.js` drives the employee poses and props. `avatarSculpt.js` models
+  the wardrobe, face and hair. The saved appearance IDs live in `employeeLook.js`.
 
 ## Desk screens and idle states
 
@@ -118,8 +88,9 @@ The office is read from people and screens, never from labels:
 
 ## The employee rig
 
-`renderer/src/scene/avatarRig.js` builds a jointed low-poly person instead of
-the old torso-capsule blob:
+`avatarRig.js` positions the body parts that `avatarSculpt.js` builds. Each of
+the eight presets has a garment cut, hair silhouette and smaller details such
+as cuffs, lapels or frames. The sculpt batches detail into joint-local meshes:
 
 ```
 group (pelvis height)
@@ -131,12 +102,11 @@ group (pelvis height)
 └── legL/legR (hip pivot) → knee → shin + foot
 ```
 
-One rig does both poses: seated, the thighs rotate to 1.42 rad and the shins
-back down so the hips sit on the 0.58 m cushion with the feet under the desk;
-walking, the same joints swing. The torso is long enough (shoulder y ≈ 1.22
-seated) that the shoulders clear the 1.09 m chair backrest, which is what the
-old model failed to do. Props are counter-rotated by the arm's X rotation so a
-cup stays upright and a phone faces the employee.
+The same joints drive the seated and walking poses. The seated rig brings the
+hands to the keyboard and mouse, with the hips on the 0.58 m cushion and the
+feet under the desk. The chair backs top out near 1.0 m to leave shoulders and
+clothing visible. Drinks stay upright as the arms move, and the phone faces
+the employee.
 
 ## Walking the aisles
 

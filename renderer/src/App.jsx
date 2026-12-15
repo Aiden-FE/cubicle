@@ -10,6 +10,7 @@ import { AcademyPanel } from "./AcademyPanel.jsx";
 import { TaskHandle } from "./TaskHandle.jsx";
 import { SettingsModal } from "./SettingsModal.jsx";
 import { EmployeeEditModal } from "./EmployeeEditModal.jsx";
+import { OnboardingWizard } from "./OnboardingWizard.jsx";
 import { initialDeskActivity, reduceDeskActivity, expireDeskBlocked } from "./scene/deskActivity.js";
 import { initialMotion, advanceMotion, motionOnWork, motionOnRelease } from "./scene/idleMotion.js";
 import { walkDurationMs } from "./scene/navigation.js";
@@ -46,6 +47,7 @@ export function App() {
   const [offDuty, setOffDuty] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [editEmployee, setEditEmployee] = useState(/** @type {RosterEmployeeData | null} */ (null));
+  const [onboardingDismissed, setOnboardingDismissed] = useState(false);
   const [benchTaskId, setBenchTaskId] = useState(/** @type {number | null} */ (null));
   const lastHostState = useRef(/** @type {string | null} */ (null));
 
@@ -300,6 +302,17 @@ export function App() {
   const handleActive = activeCountFor(
     snapshot ? snapshot.taskCounts?.[String(snapshot.activeCompanyId)] ?? null : null,
   );
+  const setupRequired = Boolean(
+    snapshot && (
+      snapshot.companies.length === 0 ||
+      snapshot.groups.length === 0 ||
+      snapshot.activeGroupId === null
+    ),
+  );
+
+  useEffect(() => {
+    if (!setupRequired) setOnboardingDismissed(false);
+  }, [setupRequired]);
 
   return (
     <div
@@ -314,11 +327,20 @@ export function App() {
         status={status}
         bridgeError={bridgeError}
         offDuty={offDuty}
+        setupRequired={setupRequired}
+        onStartSetup={() => setOnboardingDismissed(false)}
         onHireAt={openHire}
         onTalkTo={openChat}
         deskStates={deskStates}
         viewPrefs={viewPrefs}
       />
+      {setupRequired && !onboardingDismissed && snapshot ? (
+        <OnboardingWizard
+          snapshot={snapshot}
+          onSkip={() => setOnboardingDismissed(true)}
+          onComplete={refresh}
+        />
+      ) : null}
       {/* 全局设置入口：右上角齿轮，替换旧的状态点；所有全局配置收进模态。 */}
       <button
         type="button"
@@ -452,7 +474,6 @@ function saveViewPrefs(prefs) {
  * @property {string} model
  * @property {string} [provider] ticket 14: model-library provider key
  * @property {string} [reasoningEffort] ticket 14: selected reasoning level
- * @property {{ tokenBudgetPerTask: number }} cost
  *
  * @typedef {object} RoleData
  * @property {number} id
@@ -472,7 +493,6 @@ function saveViewPrefs(prefs) {
  * @property {string} [provider]
  * @property {string} [reasoningEffort]
  * @property {string[]} [tools]
- * @property {{ tokenBudgetPerTask: number }} cost
  *
  * @typedef {object} DeskOccupantData
  * @property {number} id

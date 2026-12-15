@@ -34,13 +34,15 @@ const INITIAL_SCENE_VIEW = {
  *   status: import("./App.jsx").HostStatusData,
  *   bridgeError: string | null,
  *   offDuty: boolean,
+ *   setupRequired: boolean,
+ *   onStartSetup: () => void,
  *   onHireAt: (desk: import("./App.jsx").DeskData) => void,
  *   onTalkTo: (occupant: import("./App.jsx").DeskOccupantData) => void,
  *   deskStates: Map<number, import("./App.jsx").DeskState>,
  *   viewPrefs: import("./App.jsx").ViewPrefs,
  * }} props
  */
-export function OfficeFloor({ snapshot, status, bridgeError, offDuty, onHireAt, onTalkTo, deskStates, viewPrefs }) {
+export function OfficeFloor({ snapshot, status, bridgeError, offDuty, setupRequired, onStartSetup, onHireAt, onTalkTo, deskStates, viewPrefs }) {
   const ready = status.state === "online" && snapshot;
   const [projected, setProjected] = useState(/** @type {Record<number, { x: number, y: number, width: number, height: number, hitLeft: number, hitTop: number, clipPath: string }> | null} */ (null));
   const [scene3dFailed, setScene3dFailed] = useState(false);
@@ -148,7 +150,13 @@ export function OfficeFloor({ snapshot, status, bridgeError, offDuty, onHireAt, 
           ))}
         </div>
       </div>
-      {snapshot && snapshot.desks.length > 0 && snapshot.desks.every((desk) => desk.occupant === null) ? (
+      {setupRequired ? (
+        <div className="office-onboarding" data-testid="office-setup-card">
+          <strong>先建立你的办公室</strong>
+          <span>完成公司和项目组设置后，这里会出现可招聘的工位。</span>
+          <button type="button" onClick={onStartSetup}>开始设置</button>
+        </div>
+      ) : snapshot && snapshot.desks.length > 0 && snapshot.desks.every((desk) => desk.occupant === null) ? (
         <div className="office-onboarding" data-testid="office-onboarding">
           点空工位招聘第一位员工，然后用「工单台」派活。
         </div>

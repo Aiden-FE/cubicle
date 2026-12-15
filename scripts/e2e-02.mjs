@@ -4,9 +4,10 @@
  *   npm run build:renderer && npm run e2e:02
  *
  * Phase "defaults": boots main with no CUBICLE_DATA_DIR and proves the
- * production data-home resolution (%APPDATA%\cubicle) — then quits before
- * touching the filesystem (this agent session's machine policy refuses new
- * AppData writes from Electron; real desktop runs do the writing).
+ * default `~/.cubicle` data root and Chromium profile, then exits before startup.
+ * Normal test launches use a separate data root in the workspace.
+ * Phase "invalid path": a file occupies the data root, so startup must fail
+ * before taking the single-instance lock.
  * Phase "create": boots the app, proves the office (4 DB-backed desks) shows
  * within 5s, the AgentHost badge is online, data lives under userData, then
  * creates a company + project group through the left-rail form, proves the
@@ -19,7 +20,7 @@
 import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
 import { existsSync } from "node:fs";
-import { mkdir, rm } from "node:fs/promises";
+import { mkdir, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -39,7 +40,7 @@ if (!existsSync(rendererIndex)) {
 }
 
 /**
- * @param {{ phase?: "create" | "verify", probeFile?: string }} options
+ * @param {{ phase?: "create" | "verify", probeFile?: string, dataDir?: string }} options
  * @returns {Promise<number>} electron exit code
  */
 function launch(options) {
@@ -55,6 +56,7 @@ function launch(options) {
       env.CUBICLE_DATA_DIR = path.join(outDir, "data");
       args.push("--cubicle-e2e");
     }
+    if (options.dataDir) env.CUBICLE_DATA_DIR = options.dataDir;
     if (options.probeFile) {
       // No CUBICLE_DATA_DIR: exercise the production userData resolution.
       delete env.CUBICLE_DATA_DIR;
@@ -81,9 +83,16 @@ const started = Date.now();
 console.log("ticket 02 e2e · phase defaults (production data-dir resolution)");
 const defaultsCode = await launch({ probeFile: path.join(outDir, "defaults.json") });
 const defaults = await readJson(path.join(outDir, "defaults.json"));
-const expectedDefault = path.join(os.homedir(), "AppData", "Roaming", "cubicle-embedded");
-const defaultsOk = defaultsCode === 0 && defaults?.userData === expectedDefault;
+const expectedDefault = path.join(os.homedir(), ".cubicle");
+const defaultsOk = defaultsCode === 0 && defaults?.userData === expectedDefault && defaults?.sessionData === expectedDefault;
 console.log(`  ${defaultsOk ? "ok  " : "FAIL"}  默认数据目录解析 → ${defaults?.userData ?? "(无)"}`);
+
+console.log("ticket 02 e2e · phase invalid path (startup must report failure)");
+const invalidDataDir = path.join(outDir, "invalid-data-root.txt");
+await writeFile(invalidDataDir, "fixture", { flag: "wx" });
+const invalidCode = await launch({ dataDir: invalidDataDir });
+const invalidOk = invalidCode === 1;
+console.log(`  ${invalidOk ? "ok  " : "FAIL"}  无法创建数据目录时退出码应为 1，实际为 ${invalidCode}`);
 
 console.log("ticket 02 e2e · phase create (form-driven, DB→canvas, reload)");
 const createCode = await launch({ phase: "create" });
@@ -94,7 +103,7 @@ const verifyCode = await launch({ phase: "verify" });
 const verifyOk = verifyCode === 0 && printChecks("verify", await readJson(path.join(outDir, "verify.json")));
 
 const seconds = ((Date.now() - started) / 1000).toFixed(1);
-if (defaultsOk && createOk && verifyOk) {
+if (defaultsOk && invalidOk && createOk && verifyOk) {
   console.log(`\nPASS · ticket 02 acceptance (${seconds}s total)`);
   process.exit(0);
 } else {

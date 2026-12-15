@@ -1,12 +1,14 @@
 import React, { useEffect, useState } from "react";
 import { AboutPanel } from "./AboutPanel.jsx";
 import { ModelsPanel } from "./ModelsPanel.jsx";
+import { NetworkSettingsPanel } from "./NetworkSettingsPanel.jsx";
 import { useDialog } from "./useDialog.js";
 
 const SETTINGS_TAB_KEY = "cubicle.settingsTab";
 const TABS = [
   { key: "appearance", label: "外观" },
   { key: "models", label: "模型" },
+  { key: "network", label: "网络" },
   { key: "git", label: "Git" },
   { key: "about", label: "关于" },
 ];
@@ -77,6 +79,8 @@ export function SettingsModal({ viewPrefs, setViewPref, status, onClose }) {
                 key={entry.key}
                 type="button"
                 role="tab"
+                id={`settings-tab-${entry.key}`}
+                aria-controls={tab === entry.key ? `settings-panel-${entry.key}` : undefined}
                 aria-selected={tab === entry.key}
                 className={tab === entry.key ? "settings-tab active" : "settings-tab"}
                 data-testid={`settings-tab-${entry.key}`}
@@ -87,7 +91,7 @@ export function SettingsModal({ viewPrefs, setViewPref, status, onClose }) {
             ))}
           </nav>
 
-          <section className="settings-content" role="tabpanel" data-testid={`settings-panel-${tab}`}>
+          <section className="settings-content" role="tabpanel" id={`settings-panel-${tab}`} aria-labelledby={`settings-tab-${tab}`} data-testid={`settings-panel-${tab}`}>
             {tab === "appearance" ? (
               <div className="settings-appearance" data-testid="appearance-panel">
                 <div className="settings-section-head">
@@ -111,6 +115,7 @@ export function SettingsModal({ viewPrefs, setViewPref, status, onClose }) {
               </div>
             ) : null}
             {tab === "models" ? <ModelsPanel /> : null}
+            {tab === "network" ? <NetworkSettingsPanel /> : null}
             {tab === "git" ? <GitSettingsPanel /> : null}
             {tab === "about" ? <AboutPanel embedded /> : null}
           </section>

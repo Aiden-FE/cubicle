@@ -37,8 +37,7 @@ npm run e2e:15               # 期望：PASS · ticket a04 acceptance
 npm start        # 打开办公室；左轨第五入口 = 学院，空态/建公司流程与 Windows 一致
 ```
 
-**macOS 上不需要 `CUBICLE_DATA_DIR`**（那是 Windows 安全策略的坑）；默认数据在
-`~/Library/Application Support/cubicle`。清库：删掉该目录即可。
+默认数据目录为 `~/.cubicle`。测试时可用 `CUBICLE_DATA_DIR` 指定独立目录。
 
 ## 2. Neo（可选，验证装配层）
 

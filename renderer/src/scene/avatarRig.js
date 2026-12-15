@@ -1,15 +1,9 @@
 /**
- * The employee rig — a small, jointed low-poly person for the 3D office.
+ * Jointed employee scene model. The sculpt lives in each joint's local space,
+ * so the same body works at the desk and on the aisle route.
  *
- * Ticket 18 replaced the old "torso capsule + floating head" blob with a real
- * hierarchy: hips → torso → shoulders → arms, and hips → thighs → shins →
- * feet. Every joint is a pivot, so one rig both sits in the chair (thighs
- * forward, shins down, hands on the keyboard) and walks the aisles without
- * swapping models — that is what stops the chair/desk clipping.
- *
- * All measurements are metres, tuned to the Blender room: seat top 0.58,
- * desk top 0.74, chair back z+0.72…0.81. The rig's forward is -z (they face
- * the monitor), so the camera behind them sees their back and hair.
+ * Measurements are metres. The chair seat is at 0.58, the desk surface at
+ * 0.775, and the desk-facing direction is -z.
  *
  * @typedef {import("./employeeLook.js").EmployeeLook} EmployeeLook
  * @typedef {"sit" | "walk" | "stand"} RigMode
@@ -17,284 +11,112 @@
  */
 
 import * as THREE from "three";
+import { costumeFor, sculptArm, sculptHead, sculptHips, sculptLeg, sculptTorso } from "./avatarSculpt.js";
 
-/** Joint heights and lengths, in one place so the poses stay consistent. */
+/** Joint dimensions shared by the rig and poses. */
 export const RIG = {
   seatedHipY: 0.6,
   standingHipY: 1.02,
-  thigh: 0.44,
-  shin: 0.5,
-  // Torso long enough that the shoulders clear the 1.09 m chair backrest —
-  // the old short torso left only a floating head above the chair.
-  shoulderY: 0.55,
+  thigh: 0.38,
+  shin: 0.56,
+  shoulderY: 0.53,
   headY: 0.72,
   upperArm: 0.32,
   forearm: 0.3,
 };
 
-/** @param {EmployeeLook["build"]} build @returns {number} */
-function torsoRadius(build) {
-  if (build === "slim") return 0.132;
-  if (build === "broad") return 0.168;
-  return 0.15;
+/** @param {string | number} color @param {number} roughness */
+function mat(color, roughness) {
+  return new THREE.MeshStandardMaterial({ color, roughness });
 }
 
 /**
- * @param {string | number} color
- * @param {number} [roughness]
- */
-function mat(color, roughness = 0.88) {
-  return new THREE.MeshStandardMaterial({ color, roughness, flatShading: true });
-}
-
-/**
- * Build one employee. The caller positions the group and picks the pose each
- * frame; nothing here reads React state.
- *
+ * Build one employee. The caller positions the group and picks the pose each frame.
  * @param {EmployeeLook} look
  */
 export function buildAvatarRig(look) {
   const group = new THREE.Group();
   group.name = `Employee_${look.id}`;
 
-  const skin = mat(look.skin, 0.78);
-  const shirt = mat(look.top, 0.9);
-  const trouser = mat(look.bottom, 0.92);
-  const shoe = mat(look.shoes, 0.7);
-  const hair = mat(look.hair, 0.86);
-  const dark = mat(0x24282c, 0.6);
-  const radius = torsoRadius(look.build) * look.height;
-
-  // ── hips + torso ────────────────────────────────────────────────────────
-  const hips = new THREE.Mesh(new THREE.CapsuleGeometry(radius * 0.86, 0.09, 3, 12), trouser);
-  hips.rotation.z = Math.PI / 2;
-  hips.position.set(0, 0.02, 0);
-  hips.scale.set(1, 1, 0.82);
-  hips.castShadow = true;
-  group.add(hips);
-
+  const outfit = costumeFor(look);
+  const hips = sculptHips(group, look, outfit);
+  const shoulderY = RIG.shoulderY * look.height;
   const torsoPivot = new THREE.Group();
-  torsoPivot.position.set(0, 0.06, 0);
+  torsoPivot.position.y = 0.092;
   group.add(torsoPivot);
+  sculptTorso(torsoPivot, look, outfit, shoulderY);
 
-  // Tapered body: wider at the chest than the waist reads as a person, not a pill.
-  const torso = new THREE.Mesh(
-    new THREE.CylinderGeometry(radius * 1.02, radius * 0.86, RIG.shoulderY * look.height, 14, 1),
-    shirt,
-  );
-  torso.position.set(0, RIG.shoulderY * 0.5 * look.height, 0);
-  torso.castShadow = true;
-  torsoPivot.add(torso);
-
-  // rounded shoulders, so the silhouette does not end in a hard cylinder cut
-  const shoulders = new THREE.Mesh(
-    new THREE.CapsuleGeometry(radius * 0.52, radius * 1.75, 3, 10),
-    shirt,
-  );
-  shoulders.rotation.z = Math.PI / 2;
-  shoulders.position.set(0, RIG.shoulderY * look.height - 0.02, 0);
-  shoulders.scale.set(1, 1, 0.9);
-  shoulders.castShadow = true;
-  torsoPivot.add(shoulders);
-
-  // collar
-  const collar = new THREE.Mesh(
-    new THREE.CylinderGeometry(radius * 0.5, radius * 0.62, 0.035, 12),
-    mat(new THREE.Color(look.top).offsetHSL(0, -0.05, 0.12).getStyle()),
-  );
-  collar.position.set(0, RIG.shoulderY * look.height + 0.005, 0);
-  torsoPivot.add(collar);
-
-  // ── head ────────────────────────────────────────────────────────────────
   const headPivot = new THREE.Group();
-  headPivot.position.set(0, RIG.shoulderY * look.height + 0.05, 0);
+  headPivot.position.set(0, shoulderY + 0.044, -0.005);
   torsoPivot.add(headPivot);
+  sculptHead(headPivot, look, outfit);
 
-  const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.055, 0.08, 10), skin);
-  neck.position.set(0, 0.02, 0);
-  headPivot.add(neck);
-
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.105, 18, 14), skin);
-  head.scale.set(1, 1.08, 1.02);
-  head.position.set(0, 0.15, -0.005);
-  head.castShadow = true;
-  headPivot.add(head);
-
-  // ears — a tiny detail that makes the head read as a head from the side
-  for (const side of [-1, 1]) {
-    const ear = new THREE.Mesh(new THREE.SphereGeometry(0.026, 8, 6), skin);
-    ear.position.set(side * 0.102, 0.15, 0.005);
-    ear.scale.set(0.6, 1, 0.8);
-    headPivot.add(ear);
-  }
-
-  // hair: a cap plus a style-specific mass behind the head
-  const cap = new THREE.Mesh(
-    new THREE.SphereGeometry(0.113, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.62),
-    hair,
-  );
-  cap.position.set(0, 0.152, 0.004);
-  cap.scale.set(1, 1.02, 1.04);
-  cap.castShadow = true;
-  headPivot.add(cap);
-
-  if (look.hairStyle === "buzz") {
-    cap.scale.set(1.0, 0.86, 1.0);
-    cap.position.y = 0.158;
-  } else if (look.hairStyle === "bun") {
-    const bun = new THREE.Mesh(new THREE.SphereGeometry(0.055, 12, 10), hair);
-    bun.position.set(0, 0.2, 0.104);
-    headPivot.add(bun);
-  } else if (look.hairStyle === "ponytail") {
-    const tail = new THREE.Mesh(new THREE.CapsuleGeometry(0.04, 0.16, 3, 8), hair);
-    tail.position.set(0, 0.1, 0.118);
-    tail.rotation.x = -0.35;
-    headPivot.add(tail);
-  } else if (look.hairStyle === "long") {
-    const back = new THREE.Mesh(new THREE.CapsuleGeometry(0.076, 0.15, 3, 10), hair);
-    back.position.set(0, 0.06, 0.068);
-    back.scale.set(1, 1, 0.7);
-    headPivot.add(back);
-  } else if (look.hairStyle === "curly") {
-    for (const [cx, cy, cz, r] of [
-      [-0.068, 0.225, 0.01, 0.055],
-      [0.068, 0.225, 0.01, 0.055],
-      [0, 0.248, 0.035, 0.058],
-      [-0.045, 0.235, 0.09, 0.05],
-      [0.045, 0.235, 0.09, 0.05],
-    ]) {
-      const curl = new THREE.Mesh(new THREE.SphereGeometry(r, 10, 8), hair);
-      curl.position.set(cx, cy, cz);
-      headPivot.add(curl);
-    }
-  }
-
-  // ── decor ───────────────────────────────────────────────────────────────
-  if (look.decor === "glasses") {
-    for (const side of [-1, 1]) {
-      const lens = new THREE.Mesh(new THREE.TorusGeometry(0.036, 0.008, 5, 12), dark);
-      lens.position.set(side * 0.043, 0.152, -0.1);
-      headPivot.add(lens);
-      const temple = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.012, 0.1), dark);
-      temple.position.set(side * 0.097, 0.155, -0.045);
-      headPivot.add(temple);
-    }
-  } else if (look.decor === "headset") {
-    for (const side of [-1, 1]) {
-      const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.042, 0.03, 12), dark);
-      cup.rotation.z = Math.PI / 2;
-      cup.position.set(side * 0.108, 0.15, 0.01);
-      headPivot.add(cup);
-    }
-    const band = new THREE.Mesh(new THREE.TorusGeometry(0.112, 0.011, 6, 18, Math.PI), dark);
-    band.position.set(0, 0.16, 0.01);
-    headPivot.add(band);
-  } else if (look.decor === "cap") {
-    const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.104, 0.104, 0.012, 14, 1, false, 0, Math.PI), dark);
-    brim.position.set(0, 0.2, -0.05);
-    brim.rotation.x = -0.05;
-    brim.scale.set(1, 1, 1.35);
-    headPivot.add(brim);
-  } else if (look.decor === "tie") {
-    const tie = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.2, 0.014), mat(0xb8863c, 0.62));
-    tie.position.set(0, RIG.shoulderY * look.height - 0.16, -radius * 0.95);
-    tie.rotation.x = 0.06;
-    torsoPivot.add(tie);
-  }
-
-  /**
-   * One arm: shoulder pivot → upper arm → elbow pivot → forearm + hand.
-   * @param {number} side -1 left, 1 right
-   */
+  /** @param {number} side */
   function buildArm(side) {
     const shoulder = new THREE.Group();
-    shoulder.position.set(side * (radius * 0.92), RIG.shoulderY * look.height - 0.04, 0);
+    shoulder.position.set(side * outfit.shoulderWidth * 0.88, shoulderY - 0.061, -0.004);
     torsoPivot.add(shoulder);
 
-    const upper = new THREE.Mesh(new THREE.CapsuleGeometry(0.046, RIG.upperArm - 0.092, 3, 10), shirt);
-    upper.position.set(0, -RIG.upperArm / 2, 0);
-    upper.castShadow = true;
-    shoulder.add(upper);
-
     const elbow = new THREE.Group();
-    elbow.position.set(0, -RIG.upperArm, 0);
+    elbow.position.y = -RIG.upperArm;
     shoulder.add(elbow);
 
-    const fore = new THREE.Mesh(new THREE.CapsuleGeometry(0.039, RIG.forearm - 0.078, 3, 10), skin);
-    fore.position.set(0, -RIG.forearm / 2, 0);
-    fore.castShadow = true;
-    elbow.add(fore);
-
-    const hand = new THREE.Mesh(new THREE.SphereGeometry(0.043, 10, 8), skin);
-    hand.position.set(0, -RIG.forearm - 0.01, 0);
-    hand.scale.set(0.9, 1.1, 0.75);
-    elbow.add(hand);
-
+    const hand = sculptArm(shoulder, elbow, look, outfit, side, RIG.upperArm, RIG.forearm);
     return { shoulder, elbow, hand };
   }
 
   const armL = buildArm(-1);
   const armR = buildArm(1);
 
-  /**
-   * One leg: hip pivot → thigh → knee pivot → shin + foot.
-   * @param {number} side -1 left, 1 right
-   */
+  /** @param {number} side */
   function buildLeg(side) {
     const hip = new THREE.Group();
-    hip.position.set(side * 0.095, -0.03, 0);
+    hip.position.set(side * 0.088 * outfit.legWidth, -0.026, -0.006);
     group.add(hip);
 
-    const thigh = new THREE.Mesh(new THREE.CapsuleGeometry(0.071, RIG.thigh - 0.142, 3, 12), trouser);
-    thigh.position.set(0, -RIG.thigh / 2, 0);
-    thigh.castShadow = true;
-    hip.add(thigh);
-
     const knee = new THREE.Group();
-    knee.position.set(0, -RIG.thigh, 0);
+    knee.position.y = -RIG.thigh;
     hip.add(knee);
 
-    const shin = new THREE.Mesh(new THREE.CapsuleGeometry(0.052, RIG.shin - 0.104, 3, 10), trouser);
-    shin.position.set(0, -RIG.shin / 2, 0);
-    shin.castShadow = true;
-    knee.add(shin);
-
-    const foot = new THREE.Mesh(new THREE.BoxGeometry(0.105, 0.07, 0.22), shoe);
-    foot.position.set(0, -RIG.shin - 0.015, -0.055);
-    foot.castShadow = true;
-    knee.add(foot);
-
+    const foot = sculptLeg(hip, knee, look, outfit, side, RIG.thigh, RIG.shin);
     return { hip, knee, foot };
   }
 
   const legL = buildLeg(-1);
   const legR = buildLeg(1);
 
-  // ── props ───────────────────────────────────────────────────────────────
   const phone = new THREE.Mesh(
     new THREE.BoxGeometry(0.075, 0.145, 0.012),
-    new THREE.MeshStandardMaterial({
-      color: 0x1c2126,
-      emissive: 0x9ec9f2,
-      emissiveIntensity: 0.55,
-      roughness: 0.32,
-    }),
+    mat(0x283333, 0.43),
   );
+  const display = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.063, 0.128),
+    new THREE.MeshStandardMaterial({ color: 0x3b6368, emissive: 0x89c5c3, emissiveIntensity: 0.35, roughness: 0.26 }),
+  );
+  display.position.z = 0.0065;
+  phone.add(display);
   phone.visible = false;
   armR.elbow.add(phone);
 
   const cup = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.042, 0.034, 0.1, 12),
-    mat(0xefe6d6, 0.55),
+    new THREE.CylinderGeometry(0.042, 0.034, 0.095, 18),
+    mat(0xeee2cc, 0.5),
   );
+  const coffee = new THREE.Mesh(new THREE.CircleGeometry(0.035, 18), mat(0x70462e, 0.4));
+  coffee.rotation.x = -Math.PI / 2;
+  coffee.position.y = 0.048;
+  cup.add(coffee);
+  const handle = new THREE.Mesh(new THREE.TorusGeometry(0.021, 0.005, 6, 14), mat(0xeee2cc, 0.5));
+  handle.position.set(0.037, -0.002, 0);
+  cup.add(handle);
   cup.visible = false;
   armR.elbow.add(cup);
 
   const bottle = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.036, 0.04, 0.16, 12),
-    new THREE.MeshStandardMaterial({ color: 0x7fc4dd, roughness: 0.22, transparent: true, opacity: 0.82 }),
+    new THREE.CylinderGeometry(0.036, 0.037, 0.153, 16),
+    new THREE.MeshStandardMaterial({ color: 0x76b2ac, roughness: 0.29, transparent: true, opacity: 0.86 }),
   );
-  const bottleCap = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.032, 0.03, 10), mat(0xd8e4ea, 0.5));
+  const bottleCap = new THREE.Mesh(new THREE.CylinderGeometry(0.027, 0.031, 0.028, 14), mat(0xe8dbbc, 0.5));
   bottleCap.position.y = 0.085;
   bottle.add(bottleCap);
   bottle.visible = false;
@@ -308,26 +130,56 @@ export function buildAvatarRig(look) {
   };
 }
 
-/** @param {THREE.Object3D} node @param {number} x @param {number} y @param {number} z */
-function rot(node, x, y, z) {
-  node.rotation.set(x, y, z);
-}
-
-/**
- * Small deterministic wobble so a still pose still breathes.
- * @param {number} now @param {number} period @param {number} amplitude
- */
+/** @param {number} now @param {number} period @param {number} amplitude */
 function breathe(now, period, amplitude) {
   return Math.sin(now / period) * amplitude;
 }
 
+// Capture the actual wrist orientation, including torso pitch, shoulder roll
+// and aisle heading. The shared scratch objects avoid allocations per pose.
+const wristRotation = new THREE.Quaternion();
+const heldRotation = new THREE.Quaternion();
+const heldEuler = new THREE.Euler(0, 0, 0, "YXZ");
+const reachBasis = new THREE.Matrix4();
+const torsoInverse = new THREE.Quaternion();
+const reach = new THREE.Vector3();
+const bend = new THREE.Vector3();
+const upper = new THREE.Vector3();
+const lower = new THREE.Vector3();
+const hinge = new THREE.Vector3();
+const axisZ = new THREE.Vector3();
+
 /**
- * Pose the rig for one instant.
- *
- * The pose is decided as joint angles first, then applied once — that way the
- * held props (phone, cup, bottle) can counter-rotate against the arm and stay
- * upright in the world, which a per-branch early return made impossible.
- *
+ * Aim the two arm segments at a target in the seat's coordinate system. The
+ * bend vector keeps the elbow down and to the side as the shoulder height
+ * changes across appearances.
+ * @param {ReturnType<typeof buildAvatarRig>["joints"]["armL"]} arm
+ * @param {THREE.Group} torso @param {number} side
+ * @param {number} x @param {number} y @param {number} z
+ */
+function reachFromSeat(arm, torso, side, x, y, z) {
+  const { shoulder, elbow } = arm;
+  const foreLength = RIG.forearm + 0.013;
+  torsoInverse.copy(torso.quaternion).invert();
+  reach.set(x, y - RIG.seatedHipY, z).sub(torso.position).applyQuaternion(torsoInverse).sub(shoulder.position);
+  const distance = Math.min(reach.length(), RIG.upperArm + foreLength - 0.001);
+  reach.normalize();
+  bend.set(side * 0.39, -1, 0.24).addScaledVector(reach, -(side * 0.39 * reach.x - reach.y + 0.24 * reach.z)).normalize();
+  const along = (RIG.upperArm ** 2 - foreLength ** 2 + distance ** 2) / (2 * distance);
+  const across = Math.sqrt(Math.max(0, RIG.upperArm ** 2 - along ** 2));
+  upper.copy(reach).multiplyScalar(along).addScaledVector(bend, across);
+  lower.copy(reach).multiplyScalar(distance).sub(upper).normalize();
+  upper.normalize();
+  hinge.crossVectors(upper, lower).normalize();
+  const flex = Math.acos(THREE.MathUtils.clamp(upper.dot(lower), -1, 1));
+  upper.negate(); // the segment points down its local Y axis
+  axisZ.crossVectors(hinge, upper);
+  shoulder.quaternion.setFromRotationMatrix(reachBasis.makeBasis(hinge, upper, axisZ));
+  elbow.rotation.set(flex, 0, 0);
+}
+
+/**
+ * Pose the rig for one instant, then attach the active prop to its posed wrist.
  * @param {ReturnType<typeof buildAvatarRig>} rig
  * @param {{
  *   mode: RigMode,
@@ -340,6 +192,7 @@ function breathe(now, period, amplitude) {
 export function poseRig(rig, { mode, posture, walking, carrying, now }) {
   const { torsoPivot, headPivot, armL, armR, legL, legR } = rig.joints;
   const { phone, cup, bottle } = rig.props;
+  const seated = mode === "sit" && !walking;
 
   /** @type {{ lean: number, headX: number, armL: [number, number, number], armR: [number, number, number], elbowL: number, elbowR: number, hipL: [number, number, number], hipR: [number, number, number], kneeL: number, kneeR: number, prop: "phone" | "coffee" | "water" | null }} */
   const pose = {
@@ -363,13 +216,12 @@ export function poseRig(rig, { mode, posture, walking, carrying, now }) {
     pose.kneeL = -Math.max(0, -swing) * 0.9;
     pose.kneeR = -Math.max(0, swing) * 0.9;
     pose.armL = [-swing * 0.7, 0, -0.1];
-    pose.armR = [swing * 0.7, 0, 0.1];
+    pose.armR = carrying ? [0.17, 0, 0.13] : [swing * 0.7, 0, 0.1];
     pose.elbowL = 0.25;
-    pose.elbowR = 0.25;
+    pose.elbowR = carrying ? 1.38 : 0.25;
     pose.lean = -0.04;
     pose.prop = carrying;
   } else if (mode === "stand") {
-    // at the machine: knees soft, hands relaxed, a slow weight shift
     const sway = breathe(now, 900, 0.03);
     pose.hipL = [-0.03, 0, -0.02 + sway];
     pose.hipR = [0.03, 0, 0.02 - sway];
@@ -378,60 +230,43 @@ export function poseRig(rig, { mode, posture, walking, carrying, now }) {
     pose.armL = [0.15, 0, -0.14];
     pose.armR = [0.15, 0, 0.14];
     pose.elbowL = 0.35;
-    pose.elbowR = 0.35;
+    pose.elbowR = carrying ? 1.37 : 0.35;
     pose.lean = 0.02;
     pose.prop = carrying;
   } else {
-    // ── seated ───────────────────────────────────────────────────────────
-    // Thighs forward onto the seat, shins down to the floor: the chair and the
-    // body share the same volume instead of intersecting.
-    pose.hipL = [1.42, 0.04, -0.03];
-    pose.hipR = [1.42, -0.04, 0.03];
-    pose.kneeL = -1.38;
-    pose.kneeR = -1.38;
-    pose.lean = 0.08;
+    // The thigh rests on the cushion and angles down toward the free space
+    // under the desk. The shin then reaches the same floor as the standing rig.
+    pose.hipL = [1.48, 0.04, -0.03];
+    pose.hipR = [1.48, -0.04, 0.03];
+    pose.kneeL = -1.48;
+    pose.kneeR = -1.48;
+    pose.lean = 0.04;
 
     if (posture === "phone") {
-      pose.lean = -0.14;
-      pose.headX = 0.16;
-      pose.armL = [0.82, 0, -0.3];
-      pose.armR = [0.82, 0, 0.3];
-      pose.elbowL = 1.42;
-      pose.elbowR = 1.42;
+      pose.lean = -0.10;
+      pose.headX = 0.19;
+      pose.armL = [0.68, 0, -0.13];
+      pose.armR = [0.68, 0, 0.13];
+      pose.elbowL = 1.53;
+      pose.elbowR = 1.53;
       pose.prop = "phone";
     } else if (posture === "minesweeper") {
-      const tap = Math.max(0, Math.sin(now / 160)) * 0.12;
-      pose.armL = [0.62, 0, -0.14];
-      pose.elbowL = 0.6;
-      pose.armR = [0.66 + tap, 0, 0.2];
-      pose.elbowR = 0.55 - tap;
-      pose.headX = 0.06;
+      pose.headX = 0.07;
     } else if (posture === "coffee" || posture === "water") {
       const sip = Math.max(0, Math.sin(now / 1500)) ** 2;
-      pose.armL = [0.55, 0, -0.14];
-      pose.elbowL = 0.62;
-      pose.armR = [0.55, 0, 0.2];
-      pose.elbowR = 0.85 + sip * 1.1;
-      pose.headX = -sip * 0.1;
+      pose.armR = [0.51, 0.25 + sip * 0.45, 0.12];
+      pose.elbowR = 1.14 + sip * 0.96;
+      pose.headX = -sip * 0.09;
       pose.prop = posture;
     } else if (posture === "work") {
-      const typing = breathe(now, 130, 0.04);
-      pose.armL = [0.62 + typing, 0, -0.16];
-      pose.armR = [0.62 - typing, 0, 0.16];
-      pose.elbowL = 0.62;
-      pose.elbowR = 0.62;
       pose.headX = 0.05;
     } else {
-      const breath = breathe(now, 1300, 0.015);
-      pose.lean = 0.08 + breath;
-      pose.armL = [0.32, 0, -0.24];
-      pose.armR = [0.32, 0, 0.24];
-      pose.elbowL = 0.95;
-      pose.elbowR = 0.95;
+      pose.lean = -0.015 + breathe(now, 1300, 0.012);
     }
   }
 
-  // ── apply ──────────────────────────────────────────────────────────────
+  torsoPivot.position.z = seated ? -0.057 : 0;
+  legL.hip.position.y = legR.hip.position.y = seated ? 0.048 : -0.026;
   torsoPivot.rotation.set(pose.lean, 0, 0);
   headPivot.rotation.set(pose.headX, 0, 0);
   armL.shoulder.rotation.set(...pose.armL);
@@ -442,21 +277,33 @@ export function poseRig(rig, { mode, posture, walking, carrying, now }) {
   legR.hip.rotation.set(...pose.hipR);
   legL.knee.rotation.set(pose.kneeL, 0, 0);
   legR.knee.rotation.set(pose.kneeR, 0, 0);
+  legL.foot.rotation.set(seated ? 0 : -0.56 * (pose.hipL[0] + pose.kneeL), 0.035, 0);
+  legR.foot.rotation.set(seated ? 0 : -0.56 * (pose.hipR[0] + pose.kneeR), -0.035, 0);
 
-  // Props ride in the right hand. They are children of the elbow joint, so
-  // cancel the arm's X rotation to keep the cup upright and the phone facing
-  // the employee instead of lying flat along the forearm.
-  const armX = pose.armR[0] + pose.elbowR;
-  const handY = -RIG.forearm - 0.03;
+  if (seated && (posture === "work" || posture === "minesweeper")) {
+    // Keys are 0.817 m above the floor, 0.43 m ahead of the seat centre.
+    const typing = posture === "work" ? breathe(now, 130, 0.009) : 0;
+    reachFromSeat(armL, torsoPivot, -1, -0.195, 0.846 + typing, -0.421);
+    if (posture === "minesweeper") {
+      const click = Math.max(0, Math.sin(now / 160)) * 0.008;
+      reachFromSeat(armR, torsoPivot, 1, 0.353, 0.864 - click, -0.420);
+    } else {
+      reachFromSeat(armR, torsoPivot, 1, 0.078, 0.846 - typing, -0.421);
+    }
+  } else if (seated && posture !== "phone") {
+    reachFromSeat(armL, torsoPivot, -1, -0.139, 0.725, -0.133);
+    if (!pose.prop) reachFromSeat(armR, torsoPivot, 1, 0.139, 0.725, -0.133);
+  }
+
   phone.visible = pose.prop === "phone";
   cup.visible = pose.prop === "coffee";
   bottle.visible = pose.prop === "water";
-  for (const prop of [phone, cup, bottle]) {
-    prop.position.set(0.01, handY, 0.03);
-    prop.rotation.set(-armX + 0.18, 0, 0);
-  }
-  if (pose.prop === "phone") {
-    phone.rotation.set(-armX + 0.55, 0, 0);
-    phone.position.set(0.0, handY - 0.02, 0.05);
+  const prop = pose.prop === "phone" ? phone : pose.prop === "coffee" ? cup : pose.prop === "water" ? bottle : null;
+  if (prop) {
+    armR.elbow.getWorldQuaternion(wristRotation).invert();
+    const isPhone = prop === phone;
+    heldRotation.setFromEuler(heldEuler.set(isPhone ? 0.38 : 0.06, rig.group.rotation.y, 0));
+    prop.quaternion.copy(wristRotation).multiply(heldRotation);
+    prop.position.set(isPhone ? -0.012 : 0.017, -RIG.forearm - 0.03, isPhone ? 0.045 : 0.030);
   }
 }

@@ -1188,7 +1188,7 @@ export function openStore({ dataDir }) {
             : [];
           const priorRow = roleByKey.get(projection.key);
           const prior = priorRow ? toRole(/** @type {Record<string, unknown>} */ (priorRow)) : null;
-          // The manifest keeps assembly fallback (engine / model / cost) across
+          // The manifest keeps assembly fallback (engine / model) across
           // refreshes — a Neo role says WHAT it assembles, not which of the
           // app's engines or models the hire will use. persona = AGENTS.md.
           const manifest = {

@@ -2,7 +2,7 @@ import React, { useRef, useState } from "react";
 import { appearanceFor } from "./roleAppearance.js";
 import { EMPLOYEE_LOOKS, lookFor } from "./scene/employeeLook.js";
 import { LookPicker } from "./LookPicker.jsx";
-import { EmployeeToolsField, TaskBudgetField, parseTokenBudget } from "./PersonnelLimits.jsx";
+import { EmployeeToolsField } from "./PersonnelLimits.jsx";
 import { PersonnelCapabilities, usePersonnelCapabilities } from "./PersonnelCapabilities.jsx";
 import { PersonnelDialog, RuntimeFields, chooseReasoning, compatibleModels, modelParts, reasoningLevels } from "./PersonnelDialog.jsx";
 
@@ -18,8 +18,15 @@ export function HireModal({ desk, onClose }) {
   const [reasoning, setReasoning] = useState("");
   const [name, setName] = useState("");
   const [tools, setTools] = useState(/** @type {string[] | null} */ (null));
-  const [budget, setBudget] = useState("");
   const [appearance, setAppearance] = useState(EMPLOYEE_LOOKS[0].id);
+  const [creatingRole, setCreatingRole] = useState(false);
+  const [customRoleKey, setCustomRoleKey] = useState("");
+  const [customRoleName, setCustomRoleName] = useState("");
+  const [customRoleDescription, setCustomRoleDescription] = useState("");
+  const [customRolePersona, setCustomRolePersona] = useState("");
+  const [academyResources, setAcademyResources] = useState(/** @type {CustomRoleResource[] | null} */ (null));
+  const [academyResourceError, setAcademyResourceError] = useState("");
+  const [customRoleResources, setCustomRoleResources] = useState(/** @type {CustomRoleResourceRef[]} */ ([]));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(/** @type {string | null} */ (null));
   const scroll = useRef(/** @type {HTMLDivElement | null} */ (null));
@@ -33,8 +40,7 @@ export function HireModal({ desk, onClose }) {
   const levels = reasoningLevels(selectedModel);
   const effectiveReasoning = chooseReasoning(levels, reasoning);
   const needsConsent = draft.needsConfirmation && !draft.confirmed;
-  const tokenBudget = parseTokenBudget(budget);
-  const capabilityBlocked = needsConsent || draft.hasUnavailableSelection || Boolean(draft.duplicateSkill) || draft.promptTooLong || tokenBudget === null;
+  const capabilityBlocked = needsConsent || draft.hasUnavailableSelection || Boolean(draft.duplicateSkill) || draft.promptTooLong;
 
   React.useEffect(() => {
     let alive = true;
@@ -53,6 +59,22 @@ export function HireModal({ desk, onClose }) {
     return () => { alive = false; };
   }, []);
 
+  React.useEffect(() => {
+    if (!creatingRole || academyResources !== null) return undefined;
+    let alive = true;
+    window.cubicle.invoke("academy.snapshot")
+      .then((snapshot) => {
+        if (!alive) return;
+        setAcademyResources(/** @type {{ installed?: CustomRoleResource[] }} */ (snapshot).installed ?? []);
+      })
+      .catch((cause) => {
+        if (!alive) return;
+        setAcademyResources([]);
+        setAcademyResourceError(cause instanceof Error ? cause.message : String(cause));
+      });
+    return () => { alive = false; };
+  }, [creatingRole, academyResources]);
+
   /** @param {import("./App.jsx").RoleData} preset */
   function selectRole(preset) {
     if (roleId === preset.id) return;
@@ -61,7 +83,6 @@ export function HireModal({ desk, onClose }) {
     setReasoning("");
     setAppearance(lookFor({ appearance: null, roleSnapshot: preset }).id);
     setTools(null);
-    setBudget(String(preset.manifest.cost.tokenBudgetPerTask));
     draft.reset();
   }
 
@@ -78,8 +99,49 @@ export function HireModal({ desk, onClose }) {
     setStep(next);
   }
 
+  async function saveCustomRole() {
+    const key = customRoleKey.trim();
+    const roleName = customRoleName.trim();
+    if (!/^[a-z0-9][a-z0-9_-]{0,63}$/.test(key)) {
+      setError("角色标识须以小写字母或数字开头，只能包含小写字母、数字、下划线和连字符。");
+      return;
+    }
+    if (!roleName) {
+      setError("请输入角色名称。");
+      return;
+    }
+    if (roles?.some((entry) => entry.key === key)) {
+      setError("这个角色标识已存在，请使用其他标识。");
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      await window.cubicle.invoke("academy.role.save", {
+        key,
+        name: roleName,
+        description: customRoleDescription.trim(),
+        persona: customRolePersona.trim(),
+        resources: customRoleResources.map(resourceRef),
+        tools: [],
+      });
+      const latest = /** @type {{ roles: import("./App.jsx").RoleData[] }} */ (
+        await window.cubicle.invoke("role.list")
+      );
+      const created = latest.roles.find((entry) => entry.key === key);
+      if (!created) throw new Error("角色保存成功，但角色库未返回新角色。");
+      setRoles(latest.roles);
+      setCreatingRole(false);
+      selectRole(created);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function confirmHire() {
-    if (!role || busy || !selectedModel || !draft.catalog || capabilityBlocked || tokenBudget === null) return;
+    if (!role || busy || !selectedModel || !draft.catalog || capabilityBlocked) return;
     setBusy(true);
     setError(null);
     try {
@@ -91,7 +153,6 @@ export function HireModal({ desk, onClose }) {
         ...modelParts(selectedModel.ref),
         reasoningEffort: effectiveReasoning || null,
         ...(tools !== null ? { tools } : {}),
-        tokenBudgetPerTask: tokenBudget,
         ...draft.patch,
       });
       onClose();
@@ -141,18 +202,58 @@ export function HireModal({ desk, onClose }) {
       <h2 className="personnel-step-title" ref={heading} tabIndex={-1}>{STEPS[step - 1]}</h2>
       {step === 1 ? (
         <>
-          <p className="personnel-step-intro">角色提供默认人格和能力，可在下一步为员工单独配置。</p>
+          <p className="personnel-step-intro">角色提供默认人格和能力，可在下一步为员工单独配置。也可以直接新建一个角色。</p>
           {roles === null && !error ? <p className="personnel-muted" role="status">读取角色库…</p> : null}
           {roles?.length === 0 ? <p className="personnel-muted">角色库中暂时没有可用角色。</p> : null}
-          <div className="personnel-roles" role="group" aria-label="可招聘的角色">
-            {(roles ?? []).map((preset) => (
-              <button type="button" key={preset.id} className="personnel-role" data-testid="role-option" data-role-key={preset.key} aria-pressed={roleId === preset.id} onClick={() => selectRole(preset)}>
-                <RoleGlyph roleKey={preset.key} />
-                <span className="personnel-role-copy"><strong>{preset.name}</strong><small>{preset.tagline}</small></span>
-                <span className="personnel-role-mark" aria-hidden="true" />
+          {!creatingRole ? (
+            <>
+              <div className="personnel-roles" role="group" aria-label="可招聘的角色">
+                {(roles ?? []).map((preset) => (
+                  <button type="button" key={preset.id} className="personnel-role" data-testid="role-option" data-role-key={preset.key} aria-pressed={roleId === preset.id} onClick={() => selectRole(preset)}>
+                    <RoleGlyph roleKey={preset.key} />
+                    <span className="personnel-role-copy"><strong>{preset.name}</strong><small>{preset.tagline}</small></span>
+                    <span className="personnel-role-mark" aria-hidden="true" />
+                  </button>
+                ))}
+              </div>
+              <button type="button" className="personnel-button personnel-custom-role-button" data-testid="hire-custom-role-open" onClick={() => { setError(null); setCreatingRole(true); }} disabled={busy}>
+                新建自定义角色
               </button>
-            ))}
-          </div>
+            </>
+          ) : (
+            <fieldset className="personnel-section" data-testid="hire-custom-role-form">
+              <legend>新建角色</legend>
+              <label className="personnel-field" htmlFor="hire-custom-role-key">
+                角色标识
+                <input id="hire-custom-role-key" data-testid="hire-custom-role-key" value={customRoleKey} placeholder="reviewer" pattern="[a-z0-9][a-z0-9_-]{0,63}" onChange={(event) => setCustomRoleKey(event.target.value)} disabled={busy} />
+              </label>
+              <p className="personnel-muted">以小写字母或数字开头，可使用小写字母、数字、下划线和连字符。</p>
+              <label className="personnel-field" htmlFor="hire-custom-role-name">
+                角色名称
+                <input id="hire-custom-role-name" data-testid="hire-custom-role-name" value={customRoleName} placeholder="代码审查员" onChange={(event) => setCustomRoleName(event.target.value)} disabled={busy} />
+              </label>
+              <label className="personnel-field" htmlFor="hire-custom-role-description">
+                角色描述
+                <input id="hire-custom-role-description" data-testid="hire-custom-role-description" value={customRoleDescription} placeholder="负责检查改动质量" onChange={(event) => setCustomRoleDescription(event.target.value)} disabled={busy} />
+              </label>
+              <label className="personnel-field" htmlFor="hire-custom-role-persona">
+                角色提示词
+                <textarea id="hire-custom-role-persona" data-testid="hire-custom-role-persona" rows={5} maxLength={32000} value={customRolePersona} placeholder="写清楚这个角色的工作方式和边界" onChange={(event) => setCustomRolePersona(event.target.value)} disabled={busy} />
+              </label>
+              <CustomRoleResources
+                installed={academyResources ?? []}
+                selected={customRoleResources}
+                loading={academyResources === null}
+                error={academyResourceError}
+                disabled={busy}
+                onChange={setCustomRoleResources}
+              />
+              <div className="personnel-inline-actions">
+                <button type="button" className="personnel-button" onClick={() => { setError(null); setCreatingRole(false); }} disabled={busy}>返回角色库</button>
+                <button type="button" className="personnel-button personnel-primary" data-testid="hire-custom-role-save" onClick={() => void saveCustomRole()} disabled={busy || academyResources === null}>保存并使用</button>
+              </div>
+            </fieldset>
+          )}
         </>
       ) : null}
 
@@ -160,7 +261,6 @@ export function HireModal({ desk, onClose }) {
         <div className="personnel-stack" data-testid="capability-list" data-role-key={role.key}>
           <PersonnelCapabilities draft={draft} prefix="hire" disabled={busy} fallback={role.manifest} />
           <EmployeeToolsField prefix="hire" defaults={draft.catalog?.tools ?? role.manifest.tools ?? []} value={tools} onChange={setTools} disabled={busy} />
-          <TaskBudgetField prefix="hire" value={budget} onChange={setBudget} disabled={busy} />
         </div>
       ) : null}
 
@@ -190,6 +290,70 @@ export function HireModal({ desk, onClose }) {
         </div>
       ) : null}
     </PersonnelDialog>
+  );
+}
+
+/** @typedef {{kind: "skill" | "mcp", id: string, version: string, sha256: string, name: string, compatible?: boolean}} CustomRoleResource */
+/** @typedef {{kind: "skill" | "mcp", id: string, version: string, sha256: string}} CustomRoleResourceRef */
+
+/** @param {{kind: "skill" | "mcp", id: string}} resource */
+function resourceGroupKey(resource) {
+  return `${resource.kind}:${resource.id}`;
+}
+
+/** @param {{kind: "skill" | "mcp", id: string, version: string, sha256: string}} resource */
+function resourceVersionKey(resource) {
+  return `${resource.kind}:${resource.id}@${resource.version}:${resource.sha256}`;
+}
+
+/** @param {{kind: "skill" | "mcp", id: string, version: string, sha256: string}} resource @returns {CustomRoleResourceRef} */
+function resourceRef(resource) {
+  return {
+    kind: resource.kind,
+    id: resource.id,
+    version: resource.version,
+    sha256: resource.sha256,
+  };
+}
+
+/**
+ * @param {{installed: CustomRoleResource[], selected: CustomRoleResourceRef[], loading: boolean, error: string, disabled: boolean, onChange: (value: CustomRoleResourceRef[]) => void}} props
+ */
+function CustomRoleResources({ installed, selected, loading, error, disabled, onChange }) {
+  /** @type {Map<string, CustomRoleResource[]>} */
+  const groups = new Map();
+  for (const entry of installed) {
+    if ((entry.kind !== "skill" && entry.kind !== "mcp") || entry.compatible === false) continue;
+    const key = resourceGroupKey(entry);
+    groups.set(key, [...(groups.get(key) ?? []), entry]);
+  }
+  const selectedByGroup = new Map(selected.map((entry) => [resourceGroupKey(entry), entry]));
+  const kindLabel = { skill: "技能", mcp: "MCP" };
+  return (
+    <fieldset className="personnel-section" data-testid="hire-custom-role-resources" disabled={disabled}>
+      <legend>角色能力</legend>
+      {loading ? <p className="personnel-muted" role="status">读取已安装的技能和 MCP…</p> : null}
+      {error ? <p className="personnel-muted" role="status">暂时无法读取学院资源：{error}</p> : null}
+      {!loading && !error && groups.size === 0 ? <p className="personnel-muted">暂无已安装的技能或 MCP，可先到学院安装。</p> : null}
+      {[...groups].map(([key, versions]) => {
+        const current = selectedByGroup.get(key);
+        const currentKey = current ? resourceVersionKey(current) : "";
+        return (
+          <label className="personnel-field personnel-role-resource" key={key}>
+            {versions[0].name}<small>{kindLabel[versions[0].kind]}</small>
+            <select data-testid="hire-custom-role-resource" data-resource-key={key} value={currentKey}
+              onChange={(event) => {
+                const next = selected.filter((entry) => resourceGroupKey(entry) !== key);
+                const picked = versions.find((entry) => resourceVersionKey(entry) === event.target.value);
+                onChange(picked ? [...next, resourceRef(picked)] : next);
+              }}>
+              <option value="">不分配</option>
+              {versions.map((entry) => <option key={resourceVersionKey(entry)} value={resourceVersionKey(entry)}>{entry.version}</option>)}
+            </select>
+          </label>
+        );
+      })}
+    </fieldset>
   );
 }
 

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { budgetStateFor, taskBudgetMarker, tokenText } from "./scene/tokenReadout.js";
+import { tokenText } from "./scene/tokenReadout.js";
 import { useDialog } from "./useDialog.js";
 import { EMPTY_GIT_BASE } from "../../src/shared/git-baseline.mjs";
 
@@ -55,9 +55,6 @@ export function TaskBench({ snapshot, onClose, initialTaskId = null }) {
   const [loadError, setLoadError] = useState(false);
   const [workspaceHelpFor, setWorkspaceHelpFor] = useState(/** @type {number | null} */ (null));
   const [confirmPending, setConfirmPending] = useState(/** @type {string | null} */ (null));
-  // 票 12: run 进行中的预算信号（budget_warning / budget_exhausted 事件带
-  // tokens/budget）— 落库的 taskTokenSummary 只含已收尾的轮，黄点必须活在事件上。
-  const [liveBudget, setLiveBudget] = useState(() => new Map());
   const editedContract = useRef(false);
   const draftTimer = useRef(/** @type {ReturnType<typeof setTimeout> | null} */ (null));
 
@@ -135,22 +132,6 @@ export function TaskBench({ snapshot, onClose, initialTaskId = null }) {
   useEffect(() => {
     const unsubscribe = window.cubicle.subscribe(RUN_TOPIC, (envelope) => {
       const payload = /** @type {{ taskId?: number | null, event: { type: string } }} */ (envelope.payload);
-      if (payload.event.type === "budget_warning" || payload.event.type === "budget_exhausted") {
-        // 票 12: 软闸信号 — 黄点/到顶在轮还没收尾时就得上屏
-        const signal = /** @type {{ type: string, tokens?: number, budget?: number }} */ (payload.event);
-        if (typeof payload.taskId === "number") {
-          setLiveBudget((prev) => {
-            const next = new Map(prev);
-            next.set(payload.taskId, {
-              tokens: Number(signal.tokens ?? 0),
-              budget: Number(signal.budget ?? 0),
-              state: signal.type === "budget_exhausted" ? "exhausted" : "warn",
-            });
-            return next;
-          });
-        }
-        return;
-      }
       if (payload.event.type !== "agent_end") return;
       void loadTasks();
       if (openTaskId !== null) void loadDetail(openTaskId);
@@ -224,42 +205,7 @@ export function TaskBench({ snapshot, onClose, initialTaskId = null }) {
 
   const detailTask = detail?.task ?? null;
 
-  // 票 12: 三层可见的任务级读层 — 落库账单（taskTokenSummary）+ 活在事件流上的
-  // 预算信号，取更坏的那个判定；未计量不判（没数不猜）。
-  const live = openTaskId !== null ? liveBudget.get(openTaskId) ?? null : null;
-  const persistedTotal = detail?.tokens?.measured === true ? Number(detail.tokens.total ?? 0) : 0;
-  const usedTokens = Math.max(persistedTotal, live?.tokens ?? 0);
-  const tokensMeasured = detail?.tokens?.measured === true || (live?.tokens ?? 0) > 0;
-  const tokenSummary = detail?.tokens || live ? { measured: tokensMeasured, total: usedTokens } : null;
-  const budgetValue = detail?.budget ?? live?.budget ?? null;
-  const budgetMarker = tokensMeasured ? budgetStateFor(usedTokens, budgetValue) : taskBudgetMarker(detail);
-  const liveTokens = live && (live.tokens ?? 0) > persistedTotal ? live.tokens : null;
-
-  /** 「+50%」：host 落库 1.5× 并走 09 的续跑通道；续跑被拒时把可懂的原因上屏。 */
-  const extendBudget = async () => {
-    if (openTaskId === null || busyRef.current) return;
-    setNote(null);
-    busyRef.current = true;
-    setBusy(true);
-    try {
-      const result = /** @type {{ resumed?: boolean, resumeNote?: string }} */ (
-        await window.cubicle.invoke("task.extendBudget", { taskId: openTaskId })
-      );
-      if (result.resumeNote) showInfo(result.resumeNote);
-      setLiveBudget((prev) => {
-        const next = new Map(prev);
-        next.delete(openTaskId);
-        return next;
-      });
-      await loadTasks();
-      await loadDetail(openTaskId);
-    } catch (err) {
-      showError(errorText(err, "加预算失败"));
-    } finally {
-      setBusy(false);
-      busyRef.current = false;
-    }
-  };
+  const tokenSummary = detail?.tokens ?? null;
 
   /**
    * 验收动作（票 06：浮层只触发合法转移——合法性由 host 强制；host 拒绝时
@@ -452,16 +398,15 @@ export function TaskBench({ snapshot, onClose, initialTaskId = null }) {
             <span className={`task-state`} data-testid="task-status" data-status={detailTask.status}>
               {STATUS_LABELS[detailTask.status] ?? detailTask.status}
             </span>
-            {/* 票 09: 暂停徽标 — 五状态不变，「进行中」+ 最近一轮 paused = 挂起；
-                票 12: 预算到顶的暂停挂「预算到顶」而不是「已下班·暂停」。 */}
+            {/* 票 09: 暂停徽标 — 五状态不变，「进行中」+ 最近一轮 paused = 挂起。 */}
             {detailTask.status === "running" && detail?.sessions?.at(-1)?.status === "paused" ? (
               <span
                 className="task-paused-badge"
                 data-testid="detail-paused-badge"
                 data-paused="true"
-                data-reason={budgetMarker === "exhausted" ? "budget" : "duty"}
+                data-reason="duty"
               >
-                {budgetMarker === "exhausted" ? "预算到顶" : "已下班·暂停"}
+                已下班·暂停
               </span>
             ) : null}
             {/* 票 10: 中断徽标 — 崩溃/强杀留下的 interrupted，等老板三选 */}
@@ -479,7 +424,7 @@ export function TaskBench({ snapshot, onClose, initialTaskId = null }) {
               <li key={index} data-testid="task-acceptance-view-item">{line}</li>
             ))}
           </ul>
-          <div className="task-section-label">工作区与成本</div>
+          <div className="task-section-label">工作区</div>
           {detailTask.workspaceDir ? (
             <div className="task-base-head" data-testid="task-workspace" style={{ overflowWrap: "anywhere" }}>
               工作区 <code>{detailTask.workspaceDir}</code>
@@ -506,37 +451,13 @@ export function TaskBench({ snapshot, onClose, initialTaskId = null }) {
             )}
           </div>
 
-          <div className="task-tokens" data-testid="task-tokens" data-budget-state={budgetMarker} data-tokens-live={String(liveTokens ?? "")}>
+          <div className="task-tokens" data-testid="task-tokens">
             本任务 token <code>{tokenText(tokenSummary)}</code>
             {/* 未计量就没有 breakdown 可拆 —— 「输入 0 · 输出 0」会把「没数」演成「免费」。 */}
             {detail?.tokens?.measured === true ? (
               <span className="task-tokens-detail">
                 （输入 {detail.tokens.input} · 输出 {detail.tokens.output}）
               </span>
-            ) : null}
-            {/* 票 12 验收 4: 80% 黄点 / 100% 预算到顶（软闸判定在 host，信号走事件流） */}
-            {budgetMarker === "warn" ? (
-              <span className="budget-dot" data-testid="token-warn-dot" title={`token 用量已过 80%（${liveTokens ?? detail?.tokens?.total ?? 0}/${detail?.budget ?? "?"}）`}>
-                ● 80%
-              </span>
-            ) : null}
-            {budgetMarker === "exhausted" ? (
-              <span className="budget-capped" data-testid="token-exhausted-badge">
-                预算到顶
-              </span>
-            ) : null}
-          </div>
-          <div className="task-budget-line" data-testid="task-budget-line" data-budget={String(detail?.budget ?? "")}>
-            本任务预算 <code>{detail?.budget ?? "—"}</code> token
-            {detailTask.status === "running" && budgetMarker === "exhausted" ? (
-              <button
-                type="button"
-                className="task-budget-extend"
-                data-testid="task-budget-plus50"
-                onClick={() => void extendBudget()}
-              >
-                +50% 继续
-              </button>
             ) : null}
           </div>
 
@@ -777,7 +698,7 @@ const ARTIFACT_TITLES = /** @type {Record<string, string>} */ ({
  * @typedef {{ id: number, taskId: number, employeeSessionId: number, engine: string, status: string, startedAt: string, endedAt: string | null, sessionFile: string | null, iteration: number }} TaskSessionData
  * @typedef {{ input: number, cachedInput: number, cacheWrite: number, output: number, reasoning: number, total: number, measured?: boolean }} TaskTokenData
  * @typedef {{ branch: string, head: string | null, releasedAt: string | null, releaseReason: string | null, canRelease: boolean }} TaskWorktreeData
- * @typedef {{ task: TaskRowData, worktree?: TaskWorktreeData | null, sessions: TaskSessionData[], artifacts: { id: number, runId?: number | null, kind: string, content: string }[], latestArtifacts?: { id: number, runId?: number | null, kind: string, content: string }[], tokens?: TaskTokenData, iterations?: number, budget?: number, failure?: { reason: string | null }, interrupted?: { canResume: boolean, resumeHint: string | null } | null }} TaskDetailData
+ * @typedef {{ task: TaskRowData, worktree?: TaskWorktreeData | null, sessions: TaskSessionData[], artifacts: { id: number, runId?: number | null, kind: string, content: string }[], latestArtifacts?: { id: number, runId?: number | null, kind: string, content: string }[], tokens?: TaskTokenData, iterations?: number, failure?: { reason: string | null }, interrupted?: { canResume: boolean, resumeHint: string | null } | null }} TaskDetailData
  */
 
 /** @param {TaskDetailData} detail @returns {{ id: number, runId?: number | null, kind: string, content: string }[]} */

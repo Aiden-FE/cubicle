@@ -58,7 +58,7 @@ npm run build:renderer && npm run e2e:embedded
 npm run package && npm run e2e:embedded -- --packaged
 ```
 
-打包产物从应用数据目录读本地学院资源。默认数据根使用 `cubicle-embedded`，早期版本的数据根可自行保留或清理。需要继续使用既有数据目录时，可通过 `CUBICLE_DATA_DIR` 指定。
+应用从 `~/.cubicle` 读取本地学院资源和其他数据。旧目录中的数据需要继续使用时，可通过 `CUBICLE_DATA_DIR` 指向旧目录。
 
 ## 已知边界
 

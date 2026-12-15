@@ -110,8 +110,9 @@ async function phaseCreate(ctx) {
   );
   const userData = ctx.app.getPath("userData");
   add(
-    "数据目录 = 当前 userData（生产默认 %APPDATA%\\cubicle）",
-    snapshot?.host?.dataDir === userData && snapshot?.host?.dbPath === path.join(userData, "cubicle.db"),
+    "应用数据库与 Chromium 配置使用同一数据目录",
+    snapshot?.host?.dataDir === userData && snapshot?.host?.dbPath === path.join(userData, "cubicle.db") &&
+      ctx.app.getPath("sessionData") === userData,
     snapshot?.host?.dataDir,
   );
   add(

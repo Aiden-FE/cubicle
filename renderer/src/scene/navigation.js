@@ -165,26 +165,29 @@ export function walkDurationMs(deskIndex, target) {
 }
 
 /**
- * Position and heading along a route at `t` (0..1 by arc length). Used both
- * for the outbound leg (t 0→1) and the return (t 1→0).
+ * Position and heading at progress `t` (0..1 by arc length). On the return,
+ * traversal starts at the destination so the heading follows the movement.
  *
  * @param {WalkRoute} route
  * @param {number} t
+ * @param {boolean} [returning]
  * @returns {{ x: number, z: number, facing: number }}
  */
-export function pointAlongRoute(route, t) {
+export function pointAlongRoute(route, t, returning = false) {
   const points = route.points;
   if (points.length === 0) return { x: 0, z: 0, facing: 0 };
-  if (points.length === 1) return { x: points[0].x, z: points[0].z, facing: 0 };
+  const first = returning ? points.length - 1 : 0;
+  const last = returning ? 0 : points.length - 1;
+  const step = returning ? -1 : 1;
   const clamped = Math.min(1, Math.max(0, t));
   const wanted = route.length * clamped;
   let walked = 0;
-  for (let i = 1; i < points.length; i += 1) {
-    const from = points[i - 1];
-    const to = points[i];
+  for (let i = first; i !== last; i += step) {
+    const from = points[i];
+    const to = points[i + step];
     const segment = Math.hypot(to.x - from.x, to.z - from.z);
     if (segment <= 1e-6) continue;
-    if (walked + segment >= wanted || i === points.length - 1) {
+    if (walked + segment >= wanted || i + step === last) {
       const local = Math.min(1, Math.max(0, (wanted - walked) / segment));
       const dx = to.x - from.x;
       const dz = to.z - from.z;
@@ -197,8 +200,8 @@ export function pointAlongRoute(route, t) {
     }
     walked += segment;
   }
-  const last = points[points.length - 1];
-  return { x: last.x, z: last.z, facing: 0 };
+  const endpoint = points[last];
+  return { x: endpoint.x, z: endpoint.z, facing: 0 };
 }
 
 /**

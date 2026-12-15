@@ -10,7 +10,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { realpath, stat } from "node:fs/promises";
-import { app, BrowserWindow, Menu, ipcMain, utilityProcess, dialog, shell } from "electron";
+import { app, BrowserWindow, Menu, ipcMain, utilityProcess, dialog, session, shell } from "electron";
 import { employeeWorkspaceDir } from "../host/engine/paths.mjs";
 
 import { createHostSupervisor } from "./supervisor.mjs";
@@ -20,32 +20,36 @@ import { createSingleInstanceGuard, focusMainWindow } from "./single-instance.mj
 import { readPackageVersion, resolveAboutVersion } from "./app-version.mjs";
 import { recordHostPid, sweepCrashResidue } from "./crash-residue.mjs";
 import { registerAppUpdates } from "./update-ipc.mjs";
+import { openNetworkSettings } from "./network-settings.mjs";
 import { RENDERER_METHODS } from "../shared/ipc-methods.mjs";
-import { createInvoke, createEvent, createErrorReply, parseEnvelope, TOPICS } from "../shared/envelope.mjs";
+import { createInvoke, createEvent, createReply, createErrorReply, parseEnvelope, TOPICS } from "../shared/envelope.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(here, "..", "..");
 const bootStartMs = Date.now();
 
-// The entry lives in src/main; without an explicit userData Electron would
-// call the app "Electron" and use %APPDATA%\Electron. Default data home is
-// %APPDATA%\cubicle. CUBICLE_DATA_DIR also redirects userData (Chromium cache
-// included) so test runs stay inside the workspace.
-// (Do NOT use app.setName() at module scope: it hard-crashes this Electron.)
-if (process.env.CUBICLE_DATA_DIR) {
-  app.setPath("userData", process.env.CUBICLE_DATA_DIR);
-} else {
-  app.setPath("userData", path.join(app.getPath("appData"), "cubicle-embedded"));
-}
+// Set the data root before Electron starts Chromium or acquires its instance lock.
+const dataRoot = process.env.CUBICLE_DATA_DIR || path.join(app.getPath("home"), ".cubicle");
+app.setPath("userData", dataRoot);
 
 if (process.env.CUBICLE_PROBE_USERDATA) {
   // Evidence for the acceptance run: exercise this exact resolution, then
   // quit before touching the filesystem.
   appendFileSyncProbe(process.env.CUBICLE_PROBE_USERDATA, {
     userData: app.getPath("userData"),
-    appData: app.getPath("appData"),
+    sessionData: app.getPath("sessionData"),
   });
   app.exit(0);
+}
+
+// Prepare the data directory before Electron creates its single-instance lock.
+// Windows can report an unavailable directory as a second instance.
+try {
+  mkdirSync(dataRoot, { recursive: true });
+} catch (error) {
+  const detail = error instanceof Error ? error.message : String(error);
+  process.stderr.write(`Cubicle could not create its data directory: ${dataRoot}\n${detail}\n`);
+  app.exit(1);
 }
 
 // 票 13 验收 2：单实例锁。拿不到锁 = 已经有一个 Cubicle 在跑：把既有窗口
@@ -80,8 +84,6 @@ function appendFileSyncProbe(file, payload) {
   // One JSON value per line: append-safe evidence stream.
   appendFileSync(file, JSON.stringify(payload) + "\n");
 }
-
-mkdirSync(app.getPath("userData"), { recursive: true });
 
 const e2eEnabled = process.argv.includes("--cubicle-e2e");
 const e2ePhase = /** @type {"create" | "verify"} */ (process.env.CUBICLE_E2E_PHASE ?? "create");
@@ -125,11 +127,15 @@ function publishHostStatus(status) {
   );
 }
 
+/** @type {Awaited<ReturnType<typeof openNetworkSettings>> | undefined} */
+let networkSettings;
+
 const supervisor = createHostSupervisor({
   fork: (entryPath, options) => {
     const dataDir = resolveDataDir();
     const child = utilityProcess.fork(entryPath, [], {
       ...options,
+      session: session.defaultSession,
       stdio: "pipe",
       env: { ...process.env, CUBICLE_DATA_DIR: dataDir },
     });
@@ -176,11 +182,7 @@ const supervisor = createHostSupervisor({
 });
 supervisor.subscribe(publishHostStatus);
 
-/**
- * Where the app keeps its data: the OS application-data directory by default,
- * never the user's home. CUBICLE_DATA_DIR redirects both userData and the
- * AgentHost store (used by tests).
- */
+/** The user data root also contains the AgentHost store. */
 function resolveDataDir() {
   return app.getPath("userData");
 }
@@ -249,6 +251,23 @@ ipcMain.on("cubicle:invoke", (event, raw) => {
         message: `${envelope.method} 不在渲染进程可用方法白名单里`,
       }),
     );
+    return;
+  }
+  if (envelope.method === "settings.network.get" || envelope.method === "settings.network.set") {
+    void (async () => {
+      try {
+        if (!networkSettings) throw new Error("无法读取网络设置。");
+        const result = envelope.method === "settings.network.get"
+          ? networkSettings.get()
+          : await networkSettings.set(envelope.payload);
+        sendToRenderer("cubicle:reply", createReply(envelope, result));
+      } catch (error) {
+        sendToRenderer("cubicle:reply", createErrorReply(envelope, {
+          code: "network_settings_failed",
+          message: error instanceof Error ? error.message : "无法保存网络设置。",
+        }));
+      }
+    })();
     return;
   }
   if (supervisor.state === "offline" || supervisor.state === "stopped" || !supervisor.send(envelope)) {
@@ -489,6 +508,11 @@ const exitCoordinator = createExitCoordinator({
 
 app.whenReady().then(async () => {
   if (instanceGuard.role !== "primary") return; // second instance: the holder owns the data dir — do NOT sweep, do NOT spawn
+  try {
+    networkSettings = await openNetworkSettings({ dataDir: resolveDataDir(), apply: (config) => session.defaultSession.setProxy(config) });
+  } catch (error) {
+    process.stderr.write(`Cubicle network settings: ${String(error)}\n`);
+  }
   await registerAppUpdates({
     dataDir: resolveDataDir(),
     enabled: app.isPackaged && !e2eEnabled,

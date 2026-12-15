@@ -29,7 +29,6 @@ import { enginePaths } from "./paths.mjs";
 import { explainRunFailure } from "./failure.mjs";
 import { employeeToolOverride } from "./employee-tools.mjs";
 import { employeeInstructions, removeLegacyCodexInstructions } from "./instructions.mjs";
-import { budgetState } from "../cost/budget.mjs";
 import { gitToolEnvironment, resolveGitIdentity } from "../git/runtime.mjs";
 
 /** Cap for the in-memory tail of engine events kept per employee so a view
@@ -58,8 +57,6 @@ const HISTORY_CAP = 400;
  * @property {Promise<void> | null} completion the runFlow promise: cancel waits for it to drain
  * @property {import("./events.mjs").Usage} usage running fold of every turn_end usage (票 06)
  * @property {boolean} usageReported 票 12: 引擎报过 usage（哪怕全是 0）— 与「未计量」严格区分
- * @property {boolean} budgetWarned  票 12: 80% 黄点只报一次
- * @property {boolean} budgetTripped 票 12: 100% 自动暂停只触发一次
  * @property {() => void} [clearWatchdog] run-level timeout cleanup
  */
 
@@ -190,7 +187,6 @@ export function createRunManager({
       runId: runRef.run.id,
       employeeId: runRef.run.employeeId,
       sessionId: runRef.run.employeeSessionId,
-      // 票 12: 任务侧边栏要在事件流上认出「这是哪张工单」的预算信号。
       taskId: runRef.run.taskId,
       at: Date.now(),
       event,
@@ -204,49 +200,6 @@ export function createRunManager({
     }
     emit(payload);
     for (const listener of listeners) listener(payload);
-    // 票 12: 用量一落地就查预算（黄点/自动暂停的判定在 cost/budget 纯函数），
-    // 在引发它的 turn_end 之后才上流 — 信号顺序与因果一致。
-    if (event.type === "turn_end") checkBudget(runRef);
-  }
-
-  /**
-   * 票 12 验收 4 — the per-task soft gate, judged on every usage fold:
-   *  - 80%: one `budget_warning` on the run stream (UI 黄点) — the run keeps running;
-   *  - 100%: one `budget_exhausted`, then pause the run through 票 09 的
-   *    settleCancel(paused) door — run/task_session land 'paused', the task
-   *    stays 进行中 (no sixth task state), and the engine abort means no new
-   *    tool call can follow the cap. 「+50%」 (service) raises THIS task's
-   *    budget and resumes by appending a session (06/09 同构).
-   *
-   * @param {ActiveRun} runRef
-   */
-  function checkBudget(runRef) {
-    if (runRef.run.taskId === null) return;
-    if (runRef.finished || runRef.aborted || runRef.paused) return;
-    const task = store.taskById(runRef.run.taskId);
-    if (!task) return;
-    const past = store.taskTokenSummary(runRef.run.taskId).total;
-    const live = usageTotal(runRef.usage);
-    const state = budgetState(past + live, task.tokenBudget);
-    if (state === "warn" && !runRef.budgetWarned) {
-      runRef.budgetWarned = true;
-      pushEvent(runRef, { type: "budget_warning", tokens: past + live, budget: task.tokenBudget });
-    } else if (state === "exhausted" && !runRef.budgetTripped) {
-      runRef.budgetTripped = true;
-      pushEvent(runRef, { type: "budget_exhausted", tokens: past + live, budget: task.tokenBudget });
-      // The engine must stop NOW — same handshake as 下班, landing 'paused'.
-      settleCancel(runRef.run.employeeId, true).catch(() => {
-        // a failing engine abort still lands: endRunSynthetically closes the run
-      });
-    }
-  }
-
-  /**
-   * @param {import("./events.mjs").Usage} usage
-   * @returns {number}
-   */
-  function usageTotal(usage) {
-    return usage.input + usage.cachedInput + usage.cacheWrite + usage.output + usage.reasoning;
   }
 
   /**
@@ -462,8 +415,6 @@ export function createRunManager({
       completion: null,
       usage: zeroUsage(),
       usageReported: false,
-      budgetWarned: false,
-      budgetTripped: false,
     };
     active.set(employeeId, runRef);
     lastRunEvents.set(employeeId, { runId: run.id, events: [] });

@@ -10,6 +10,7 @@
 | 02 | [资源装配](02-resource-assembly.md) | 01 |
 | 03 | [学院浮层](03-academy-panel.md) | 01 |
 | 04 | [`e2e:15` 正反断言](04-e2e-15.md) | 01, 02, 03 |
+| 05 | [学院技能管理](05-skill-management.md) | 03 |
 
 ## 跨仓库依赖
 

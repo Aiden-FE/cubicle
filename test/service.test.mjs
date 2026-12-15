@@ -1300,6 +1300,36 @@ test("host.awaitQuiet（退出「等完成」）：run 收尾才回答", async (
   }
 });
 
+test("准备更新会先暂停所有公司的工单，解除限制后原工单可以续跑", async () => {
+  const ctx = await withDutyService("update-all-companies", { hold: true });
+  const { service, store, runManager } = ctx;
+  try {
+    const company = /** @type {{id: number}} */ (service.handle(createInvoke("update-company", "company.create", { name: "远岸软件" })).reply.payload);
+    const group = /** @type {{desks: {id: number}[]}} */ (service.handle(createInvoke("update-group", "projectGroup.create", { companyId: company.id, name: "项目组" })).reply.payload);
+    const roleId = store.listRoles().find((role) => role.key === "programmer")?.id;
+    assert.ok(roleId);
+    const { employee } = store.hireEmployee({ deskId: group.desks[0].id, roleId, name: "小岸" });
+    const first = await createOpenTask(ctx);
+    const second = await createOpenTask({ service, employeeId: employee.id });
+    for (const task of [first, second]) {
+      assert.equal(service.handle(createInvoke("update-dispatch", "task.dispatch", { taskId: task.id })).reply.ok, true);
+    }
+    const { reply } = await service.handleEnvelope(createInvoke("update-pause", "host.prepareUpdate", { pause: true }));
+    assert.equal(reply.ok, true);
+    for (const task of [first, second]) {
+      assert.equal(store.latestTaskSessionForTask(task.id)?.status, "paused");
+    }
+    assert.equal(service.handle(createInvoke("update-block", "run.start", { employeeId: employee.id, text: "稍后再做" })).reply.error?.code, "update_pending");
+    assert.equal(service.handle(createInvoke("update-release", "host.cancelUpdate", {})).reply.ok, true);
+    service.handle(createInvoke("update-resume", "duty.override", { companyId: company.id, mode: "on" }));
+    assert.equal(store.latestTaskSessionForTask(second.id)?.status, "running");
+    await runManager.pause({ employeeId: employee.id });
+    await runManager.whenQuiet();
+  } finally {
+    await ctx.dispose();
+  }
+});
+
 test("task.list 行携带 latestSessionStatus：下班暂停后「进行中」工单挂暂停徽标的数据源", async () => {
   const ctx = await withDutyService("badge-data", { hold: true });
   try {
@@ -1353,38 +1383,29 @@ test("hire and edit select a pi model without an engine field and reject alterna
   }
 });
 
-test("employee settings validate tool selections and apply edited budgets only to new tasks", async () => {
+test("employee settings validate and save individual tool selections", async () => {
   const { service, employeeId, dispose } = await withTaskService("employee-limits");
   const update = (/** @type {Record<string, unknown>} */ options) => service.handle(
     createInvoke("limits-update", "employee.update", { employeeId, ...options }),
   ).reply;
   try {
-    const existing = /** @type {any} */ ((await serviceTaskCreate(service, employeeId, "先建工单")).task);
-    assert.equal(update({ tokenBudgetPerTask: 0 }).error?.code, "invalid_payload");
     assert.equal(update({ tools: ["unrecognized"] }).error?.code, "invalid_payload");
-    const changed = update({ tools: [], tokenBudgetPerTask: 42000 });
+    const changed = update({ tools: [] });
     assert.equal(changed.ok, true);
     assert.deepEqual(/** @type {any} */ (changed.payload).employee.roleSnapshot.tools, []);
-    const next = /** @type {any} */ ((await serviceTaskCreate(service, employeeId, "再建工单")).task);
-    assert.equal(next.tokenBudget, 42000);
-    const previous = /** @type {any} */ (service.handle(createInvoke("previous", "task.detail", { taskId: existing.id })).reply.payload);
-    assert.equal(previous.task.tokenBudget, existing.tokenBudget);
     const reset = update({ tools: null });
     assert.equal(/** @type {any} */ (reset.payload).employee.roleSnapshot.tools, undefined);
-    assert.equal(/** @type {any} */ (reset.payload).employee.roleSnapshot.cost.tokenBudgetPerTask, 42000);
   } finally {
     await dispose();
   }
 });
 
-test("task.create 把角色 cost 的预算抄进任务行（detail 带 budget 与 measured）", async () => {
+test("task.detail 区分未计量和零用量", async () => {
   const { service, employeeId, dispose } = await withTaskService("t12-budget-create");
   try {
     const created = /** @type {any} */ ((await serviceTaskCreate(service, employeeId, "加个欢迎语")).task);
-    assert.equal(created.tokenBudget, 500_000, "预设程序员角色 cost.tokenBudgetPerTask = 50 万");
 
     const detail = /** @type {any} */ (service.handle(createInvoke("d2", "task.detail", { taskId: created.id })).reply.payload);
-    assert.equal(detail.budget, 500_000);
     assert.equal(detail.tokens.measured, false, "还没有任何一轮报过用量 → 未计量");
   } finally {
     await dispose();
@@ -1418,77 +1439,6 @@ test("task.detail 带最近一轮失败的人话原因（store 折叠，视图�
     assert.equal(after.failure.reason, null, "重试成功：上一轮的人话原因不再显示");
   } finally {
     await dispose();
-  }
-});
-
-test("task.extendBudget：预算到顶（paused）后一键 +50% — 落库 1.5× 并当场续跑", async () => {
-  const ctx = await withDutyService("t12-extend", { hold: true });
-  try {
-    const task = await createOpenTask(ctx);
-    ctx.service.handle(createInvoke("x1", "task.dispatch", { taskId: task.id }));
-    const paused = await ctx.service.handleEnvelope(createInvoke("x2", "host.pauseAll", {}));
-    assert.equal(paused.reply.ok, true);
-
-    const extended = service_handle(ctx, "task.extendBudget", { taskId: task.id }, "x3");
-    assert.equal(extended.ok, true);
-    const payload = /** @type {any} */ (extended.payload);
-    assert.equal(payload.task.tokenBudget, 750_000, "50 万 → 75 万，落库可再审");
-    assert.equal(payload.resumed, true);
-
-    const sessions = ctx.store.listTaskSessions(task.id);
-    assert.equal(sessions.length, 2, "续跑 = 追加新会话（与 06/09 同构），历史保留");
-    assert.equal(sessions[0].status, "paused", "旧会话原样在场");
-    assert.equal(/** @type {any} */ (ctx.store.taskById(task.id)).status, "running", "五状态不动");
-    await new Promise((resolve) => setTimeout(resolve, 10)); // 续跑的 prompt 挂上后才有东西可 settle
-    ctx.settle();
-    await ctx.runManager.whenQuiet();
-  } finally {
-    await ctx.dispose();
-  }
-});
-
-test("task.extendBudget：下班中的公司只涨预算不续跑（可懂的 resumed=false）", async () => {
-  const ctx = await withDutyService("t12-extend-offduty", { hold: true });
-  try {
-    const task = await createOpenTask(ctx);
-    ctx.service.handle(createInvoke("y1", "task.dispatch", { taskId: task.id }));
-    await ctx.service.handleEnvelope(createInvoke("y2", "host.pauseAll", {}));
-    ctx.service.handle(createInvoke("y3", "duty.override", { companyId: ctx.companyId, mode: "off" }));
-
-    const extended = /** @type {any} */ (service_handle(ctx, "task.extendBudget", { taskId: task.id }, "y4"));
-    assert.equal(extended.ok, true);
-    assert.equal(extended.payload.task.tokenBudget, 750_000, "预算照样落库（可再审）");
-    assert.equal(extended.payload.resumed, false);
-    assert.match(extended.payload.resumeNote, /下班/);
-    assert.equal(ctx.store.listTaskSessions(task.id).length, 1, "没续跑就不该多一条会话");
-  } finally {
-    await ctx.dispose();
-  }
-});
-
-test("task.extendBudget：员工还在跑时只涨预算（employee_busy 可懂），待办/未知工单被拒", async () => {
-  const ctx = await withDutyService("t12-extend-busy", { hold: true });
-  try {
-    const task = await createOpenTask(ctx);
-    ctx.service.handle(createInvoke("z1", "task.dispatch", { taskId: task.id })); // 在跑（hold）
-
-    const extended = /** @type {any} */ (service_handle(ctx, "task.extendBudget", { taskId: task.id }, "z2"));
-    assert.equal(extended.ok, true);
-    assert.equal(extended.payload.task.tokenBudget, 750_000);
-    assert.equal(extended.payload.resumed, false);
-    assert.match(extended.payload.resumeNote, /还在跑/);
-
-    const open = await createOpenTask(ctx);
-    const refused = ctx.service.handle(createInvoke("z3", "task.extendBudget", { taskId: open.id }));
-    assert.equal(refused.reply.error?.code, "invalid_transition", "待办还没开工，谈不上预算到顶");
-    const unknown = ctx.service.handle(createInvoke("z4", "task.extendBudget", { taskId: 987654 }));
-    assert.equal(unknown.reply.error?.code, "unknown_task");
-
-    await new Promise((resolve) => setTimeout(resolve, 10)); // 让 hold 住的 prompt 先挂上
-    ctx.settle();
-    await ctx.runManager.whenQuiet();
-  } finally {
-    await ctx.dispose();
   }
 });
 

@@ -29,9 +29,9 @@ async function waitFor(predicate, message) {
   assert.fail(message);
 }
 
-/** @param {string} bundle */
-function bundleVersion(bundle) {
-  return execFileSync("/usr/libexec/PlistBuddy", ["-c", "Print :CFBundleShortVersionString", path.join(bundle, "Contents", "Info.plist")], { encoding: "utf8" }).trim();
+/** @param {string} bundle @param {string} field */
+function bundleInfo(bundle, field) {
+  return execFileSync("/usr/libexec/PlistBuddy", ["-c", `Print :${field}`, path.join(bundle, "Contents", "Info.plist")], { encoding: "utf8" }).trim();
 }
 
 if (process.argv[2] === "--worker") {
@@ -58,7 +58,7 @@ if (process.argv[2] === "--worker") {
   assert.equal(process.platform, "darwin");
   assert.equal(process.arch, "x64");
   const candidate = path.resolve(process.argv[2] || "dist/package/mac/Cubicle.app");
-  const target = bundleVersion(candidate);
+  const target = bundleInfo(candidate, "CFBundleShortVersionString");
   const work = await mkdtemp(path.join(tmpdir(), "cubicle-mac-upgrade-"));
   const dataDir = path.join(work, "data");
   await mkdir(path.join(dataDir, "settings"), { recursive: true });
@@ -74,28 +74,33 @@ if (process.argv[2] === "--worker") {
     `--config.directories.output=${previousOutput}`, `--config.extraMetadata.version=${fixtureVersion}`,
   ], { env: { ...process.env, CUBICLE_MAC_UPDATE_PUBLIC_KEY: publicKey }, stdio: "inherit", timeout: 240_000 });
   const previous = path.join(previousOutput, "mac", "Cubicle.app");
-  assert.equal(bundleVersion(previous), fixtureVersion);
-  const previousBinary = path.join(previous, "Contents", "MacOS", "cubicle");
+  assert.equal(bundleInfo(previous, "CFBundleShortVersionString"), fixtureVersion);
+  const previousBinary = path.join(previous, "Contents", "MacOS", bundleInfo(previous, "CFBundleExecutable"));
   const previousApp = spawn(previousBinary, { env: { ...process.env, CUBICLE_DATA_DIR: dataDir }, stdio: "inherit" });
   const previousExit = new Promise((resolve, reject) => {
     previousApp.once("error", reject);
     previousApp.once("exit", resolve);
   });
+  const oldDatabase = path.join(dataDir, "cubicle.db");
+  const hostLedger = path.join(dataDir, "agenthost.pid.json");
   try {
-    await waitFor(() => exists(path.join(dataDir, "agenthost.pid.json")), "Previous app did not open its data directory");
+    await waitFor(async () => await exists(oldDatabase) && await exists(hostLedger), "Previous app did not open its data directory");
   } finally {
     previousApp.kill();
     await previousExit;
   }
-  const oldDatabase = path.join(dataDir, "cubicle.db");
-  assert.ok(await exists(oldDatabase));
+  const originalLedger = await readFile(hostLedger, "utf8");
   const archive = path.join(work, "Cubicle-mac-x64.zip");
   execFileSync("/usr/bin/ditto", ["-c", "-k", "--keepParent", candidate, archive]);
   const signature = path.join(work, "release.sig");
   await writeFile(signature, await signMacUpdate(target, archive, privateKey));
   execFileSync(process.execPath, [script, "--worker", path.join(previous, "Contents", "Resources"), dataDir, archive, signature, target], { stdio: "inherit", timeout: 180_000 });
   const installRecord = path.join(dataDir, "updates", "install-target");
-  await waitFor(async () => bundleVersion(previous) === target && !await exists(installRecord), "The updated app did not reopen the original data directory");
+  await waitFor(async () => {
+    if (await exists(installRecord)) return false;
+    const ledger = await readFile(hostLedger, "utf8").catch(() => "");
+    return ledger.length > 0 && ledger !== originalLedger && bundleInfo(previous, "CFBundleShortVersionString") === target;
+  }, "The updated app did not reopen the original data directory");
   assert.ok(await exists(oldDatabase));
   console.log(`macOS x64 updated ${fixtureVersion} → ${target} and reopened the same data directory.`);
 }

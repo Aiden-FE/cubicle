@@ -14,6 +14,24 @@ export const EMPLOYEE_TOOL_CATALOG = /** @type {const} */ ([
 
 export const PI_DEFAULT_EMPLOYEE_TOOL_IDS = /** @type {const} */ (["read", "bash", "edit", "write"]);
 
+/**
+ * Pi's default shell follows the host platform. Cubicle runs on Windows first,
+ * where the PowerShell tool is the supported shell entry point.
+ * @param {string} [platform]
+ * @returns {string[]}
+ */
+export function piDefaultEmployeeToolIds(platform = detectPlatform()) {
+  const shell = platform === "win32" ? "powershell" : "bash";
+  return PI_DEFAULT_EMPLOYEE_TOOL_IDS.map((id) => id === "bash" ? shell : id);
+}
+
+function detectPlatform() {
+  const runtime = /** @type {{ process?: { platform?: string } }} */ (globalThis);
+  if (typeof runtime.process?.platform === "string") return runtime.process.platform;
+  if (typeof navigator !== "undefined" && /Windows/i.test(navigator.userAgent)) return "win32";
+  return "linux";
+}
+
 /** @type {ReadonlySet<unknown>} */
 const knownTools = new Set(EMPLOYEE_TOOL_CATALOG.map(({ id }) => id));
 

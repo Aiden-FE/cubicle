@@ -19,6 +19,13 @@ test("更新可以等待任务，无需暂停员工", async () => {
   assert.deepEqual(events, ["dialog:暂停任务并更新|等任务完成|取消", "awaitQuiet", "install"]);
 });
 
+test("取消更新保留所有公司当前的任务", async () => {
+  const { coordinator, events } = withCoordinator({ choice: 2 });
+  assert.equal(await coordinator.requestUpdate(async () => { events.push("install"); }), false);
+  assert.deepEqual(events, ["dialog:暂停任务并更新|等任务完成|取消"]);
+  assert.equal(coordinator.exiting, false);
+});
+
 /**
  * 退出三选（票 09 验收 4）在纯协作对象上的钉法：假 dialog 选钮、假 host 门、
  * 事件序列记录 — 钉的是「对话框出现三选」+「直接退先下班落盘再退」+

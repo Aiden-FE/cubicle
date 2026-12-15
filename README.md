@@ -51,10 +51,10 @@ GLOSSARY.md              领域术语
 三层进程就位 —— main（窗口/宿主监管/16ms 合帧）· AgentHost（utilityProcess，DB 单写者）· renderer（React 18 纯视图）。
 验收一条命令：`npm run build:renderer && npm run e2e:02`；票与实现说明见 [.scratch/v1/issues/02-empty-office.md](.scratch/v1/issues/02-empty-office.md)。
 
-手动启动：**这台开发机**的安全策略只放行 electron.exe 写仓库工作区（Chromium 沙箱也起不来；启动器已自动处理这两点），直接：
+开发启动 `npm start` 默认把数据保存在仓库下的 `tmp/dev-data-embedded`。安装包默认使用 `~/.cubicle`。两种启动方式都可以通过 `CUBICLE_DATA_DIR` 指定数据目录。
 
 ```bash
-npm start        # 数据默认落 tmp/dev-data；CUBICLE_DATA_DIR 可覆盖
+npm start
 ```
 
 右上徽章显示「AgentHost 在线」即宿主就绪。**下一步 = 研发票 12「失败与成本」。**
