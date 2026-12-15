@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { lstat, mkdir, realpath } from "node:fs/promises";
+import { lstat, mkdir, realpath, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { appError } from "../../shared/apperror.mjs";
 import { runGit } from "./runtime.mjs";
@@ -91,7 +91,8 @@ export function createTaskWorktrees({ dataDir, runCommand = runGit }) {
     const result = await runCommand(args, cwd, { timeout: 60_000 });
     if (result.failedToStart) throw appError("git_unavailable", "无法启动 Cubicle 的 Git，请检查应用安装。");
     if (result.status === 0 || (allowMissing && result.status === 1)) return result;
-    throw appError("worktree_git_failed", result.stderr.trim() || "Git 无法操作工单工作区。");
+    const output = [result.stderr.trim(), result.stdout.trim()].filter(Boolean).join("\n");
+    throw appError("worktree_git_failed", output || "Git 无法操作工单工作区。");
   }
 
   /** @param {WorktreePlan} task @returns {Promise<WorktreeStatus>} */
@@ -143,6 +144,15 @@ export function createTaskWorktrees({ dataDir, runCommand = runGit }) {
   function ensure(task, { reopen = false } = {}) {
     return ordered(task, async () => {
       let current = await inspect(task);
+      const pendingCheckout = `${task.workspaceDir}.checkout-pending`;
+      const checkoutInProgress = await entry(pendingCheckout);
+      if (checkoutInProgress && current.state === "ready") {
+        if (!current.clean) {
+          throw appError("worktree_checkout_incomplete", `上次检出未完成，已保留工作区改动。请处理下列文件后重试。\n${current.porcelain}`);
+        }
+        await command(task.projectDir, ["worktree", "remove", "--", task.workspaceDir]);
+        current = await inspect(task);
+      }
       if (current.state === "released") {
         if (reopen && !current.head) throw appError("worktree_branch_missing", `找不到要恢复的工单分支：${task.branch}`);
         await mkdir(root, { recursive: true });
@@ -150,8 +160,11 @@ export function createTaskWorktrees({ dataDir, runCommand = runGit }) {
         const args = current.head
           ? ["worktree", "add", "--", task.workspaceDir, task.branch]
           : ["worktree", "add", "-b", task.branch, "--", task.workspaceDir, task.baseSha];
+        // Git can register the worktree before a failing post-checkout hook exits.
+        if (!checkoutInProgress) await writeFile(pendingCheckout, "", { flag: "wx" });
         await command(task.projectDir, args);
         current = await inspect(task);
+        if (current.state === "ready") await rm(pendingCheckout, { force: true });
       }
       if (current.state !== "ready" || !current.head) throw conflict(task.workspaceDir);
       return { ...task, head: current.head };
@@ -163,10 +176,10 @@ export function createTaskWorktrees({ dataDir, runCommand = runGit }) {
     return ordered(task, async () => {
       if (busy) return { released: false, reason: "busy" };
       const current = await inspect(task);
-      if (current.state === "released") return { released: true };
       if (!current.clean) return { released: false, reason: "dirty", porcelain: current.porcelain };
       // Let Git check again at removal time. Never force or delete the branch.
-      await command(task.projectDir, ["worktree", "remove", "--", task.workspaceDir]);
+      if (current.state === "ready") await command(task.projectDir, ["worktree", "remove", "--", task.workspaceDir]);
+      await rm(`${task.workspaceDir}.checkout-pending`, { force: true });
       return { released: true };
     });
   }

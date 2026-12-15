@@ -189,8 +189,8 @@ export function createGitReader({ runCommand } = {}) {
   }
 
   /**
-   * Parse `git diff --name-status` output: `M\tpath`, `A\tpath`, `D\tpath`,
-   * renames `R100\told\tnew` (the new path is the one that exists now).
+   * Parse NUL-delimited `git diff --name-status -z` output. Renames and copies
+   * have an extra source path before their destination.
    *
    * @param {string} output
    * @returns {NameStatusEntry[]}
@@ -198,11 +198,11 @@ export function createGitReader({ runCommand } = {}) {
   function parseNameStatus(output) {
     /** @type {NameStatusEntry[]} */
     const entries = [];
-    for (const line of output.split(/\r?\n/)) {
-      if (line.trim().length === 0) continue;
-      const parts = line.split("\t");
-      const status = String(parts[0] ?? "").charAt(0);
-      const file = status === "R" || status === "C" ? parts[2] : parts[1];
+    const fields = output.split("\0");
+    for (let i = 0; i + 1 < fields.length && fields[i]; i += 2) {
+      const status = fields[i][0];
+      if (status === "R" || status === "C") i += 1;
+      const file = fields[i + 1];
       if (status && file) entries.push({ status, path: file });
     }
     return entries;
@@ -237,13 +237,7 @@ export function createGitReader({ runCommand } = {}) {
         ? { ok: false, code: "git_diff_failed", message: "Git 无法读取相对空仓库的变更。" }
         : { ok: false, ...failure };
     }
-    // NUL delimiters preserve literal tabs, newlines, spaces, and Unicode.
-    /** @type {NameStatusEntry[]} */
-    const changes = [];
-    const fields = names.stdout.split("\0");
-    for (let i = 0; i + 1 < fields.length && fields[i]; i += 2) {
-      changes.push({ status: fields[i][0], path: fields[i + 1] });
-    }
+    const changes = parseNameStatus(names.stdout);
     const seen = new Set(changes.map((entry) => entry.path));
     const untracked = others.stdout.split("\0").filter((file) => file && !seen.has(file));
     for (const file of untracked) changes.push({ status: "A", path: file });
@@ -267,7 +261,7 @@ export function createGitReader({ runCommand } = {}) {
     // Three independent reads run concurrently: async git keeps the host
     // responsive; parallel keeps the artifact latency low.
     const [nameStatus, stat, porcelain] = await Promise.all([
-      exec(["diff", "--name-status", baseSha], workspaceDir),
+      exec(["diff", "--name-status", "-z", baseSha], workspaceDir),
       exec(["diff", "--stat", baseSha], workspaceDir),
       exec(["status", "--porcelain"], workspaceDir),
     ]);

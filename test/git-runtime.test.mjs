@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { initializeEmptyWorkspace } from "../src/host/git/init-workspace.mjs";
-import { gitToolEnvironment, resolveGitExecutable, resolveGitIdentity } from "../src/host/git/runtime.mjs";
+import { gitToolEnvironment, resolveGitExecutable, resolveGitIdentity, runGit } from "../src/host/git/runtime.mjs";
 
 const configured = { name: "Office Identity", email: "office@example.test" };
 const project = { name: "Project Identity", email: "project@example.test" };
@@ -29,6 +29,33 @@ test("the packaged runtime always resolves its own platform Git", () => {
     "/opt/Cubicle.app/Contents/Resources/git/bin/git");
   assert.throws(() => resolveGitExecutable({ platform: "win32", arch: "arm64", resourcesPath: "C:\\Cubicle\\resources", packaged: true }),
     { code: "git_unavailable" });
+});
+
+test("host Git isolates client config scopes and keeps repository includes", async (t) => {
+  const root = await fixture(t);
+  const dir = path.join(root, "project");
+  const xdgConfig = path.join(root, "config");
+  const systemConfig = path.join(root, "system.gitconfig");
+  await mkdir(dir);
+  await mkdir(path.join(xdgConfig, "git"), { recursive: true });
+  await writeFile(path.join(xdgConfig, "git", "config"), "[cubicleFixture]\n\tglobal = yes\n");
+  await writeFile(systemConfig, "[cubicleFixture]\n\tsystem = yes\n");
+  await initializeEmptyWorkspace(dir);
+  await writeFile(path.join(root, "project-include.gitconfig"), "[cubicleFixture]\n\tproject = yes\n");
+  git(dir, ["config", "--local", "include.path", "../../project-include.gitconfig"]);
+
+  const env = { ...process.env, XDG_CONFIG_HOME: xdgConfig, GIT_CONFIG_SYSTEM: systemConfig };
+  const inherited = Object.fromEntries(Object.entries(env).filter(([key]) => !/^GIT_/i.test(key)));
+  const clientConfig = git(dir, ["config", "--list", "--show-scope"], { ...inherited, GIT_CONFIG_SYSTEM: systemConfig });
+  assert.match(clientConfig, /^global\s+cubiclefixture\.global=yes$/m);
+  assert.match(clientConfig, /^system\s+cubiclefixture\.system=yes$/m);
+  const { status, stdout, stderr } = await runGit(["config", "--list", "--show-scope"], dir, { env });
+  assert.equal(status, 0, stderr);
+  assert.doesNotMatch(stdout, /^(?:system|global|command)\s/m);
+  assert.match(stdout, /^local\s+cubiclefixture\.project=yes$/m);
+  const explicitSystemConfig = await runGit(["config", "--system", "--list"], dir, { env });
+  assert.equal(explicitSystemConfig.status, 0, explicitSystemConfig.stderr);
+  assert.equal(explicitSystemConfig.stdout, "");
 });
 
 test("initializing a confirmed empty directory creates an empty commit with the configured author and committer", async (t) => {

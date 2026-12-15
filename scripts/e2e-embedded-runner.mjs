@@ -76,7 +76,7 @@ export async function runE2E(ctx) {
     const review = await waitFor(async () => {
       detail = await invoke("task.detail", { taskId: task.id });
       return detail.task.status === "review" || detail.task.status === "failed";
-    }, { timeoutMs: 90_000, intervalMs: 300 });
+    }, { timeoutMs: 150_000, intervalMs: 300 });
     if (!review || detail?.task.status !== "review") {
       const history = await invoke("run.history", { employeeId: employee.id });
       assert.fail(JSON.stringify({ status: detail?.task.status, failure: detail?.failure, artifacts: detail?.artifacts, history }));

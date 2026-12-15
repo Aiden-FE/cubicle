@@ -191,7 +191,7 @@ test("diffInfo lists everything changed since the recorded start HEAD, committed
     // one still-uncommitted edit — the diff is relative to the base.
     await writeFile(path.join(workspace, "a.txt"), "one\ntwo\n", "utf8");
     commitAll(git, "edit a");
-    await writeFile(path.join(workspace, "b.txt"), "new\n", "utf8");
+    await writeFile(path.join(workspace, "交付.txt"), "new\n", "utf8");
     commitAll(git, "add b");
     await writeFile(path.join(workspace, "a.txt"), "one\ntwo\nthree\n", "utf8");
 
@@ -202,7 +202,7 @@ test("diffInfo lists everything changed since the recorded start HEAD, committed
     assert.notEqual(result.headNow, base);
     assert.deepEqual(result.nameStatus, [
       { status: "M", path: "a.txt" },
-      { status: "A", path: "b.txt" },
+      { status: "A", path: "交付.txt" },
     ]);
     assert.match(result.stat, /2 files? changed/);
     // the uncommitted edit is visible in status even though a.txt is also

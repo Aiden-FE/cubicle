@@ -35,6 +35,7 @@ import { appError } from "../../../shared/apperror.mjs";
 import { EMPLOYEE_TOOL_CATALOG } from "../../../shared/employee-tools.mjs";
 import { readModelLibrary, resolveModelForManifest } from "../../models/library.mjs";
 import { readAcademyMcpDocSync, renderPiMcpJson, resolveMcpEnv } from "../../academy/neo-mcp.mjs";
+import { withoutInheritedGitEnvironment } from "../../git/runtime.mjs";
 import { employeeToolOverride } from "../employee-tools.mjs";
 import { employeeInstructions } from "../instructions.mjs";
 import { decideToolAccess } from "../policy.mjs";
@@ -250,7 +251,7 @@ export function createPiAdapter({ dataDir, moduleImporter }) {
     const spawnHook = (context) => ({
       ...context,
       env: {
-        ...Object.fromEntries(Object.entries(context.env).filter(([key]) => !/^GIT_/i.test(key))),
+        ...withoutInheritedGitEnvironment(context.env),
         ...toolEnv,
       },
     });
