@@ -41,7 +41,10 @@ assert.ok(metadata.includes(`version: ${version}`) && metadata.includes(`path: $
 assert.ok(metadata.includes(`size: ${(await stat(installer)).size}`));
 assert.deepEqual(metadata.filter((line) => line.startsWith("sha512:")), [`sha512: ${installerHash}`, `sha512: ${installerHash}`]);
 
-const embeddedKey = execFileSync("unzip", ["-p", macZip, "Cubicle.app/Contents/Resources/mac-update-public.pem"], { encoding: "utf8" });
+const keyEntries = execFileSync("unzip", ["-Z1", macZip], { encoding: "utf8" }).split(/\r?\n/)
+  .filter((entry) => /^cubicle\.app\/contents\/resources\/mac-update-public\.pem$/i.test(entry));
+assert.equal(keyEntries.length, 1, "The macOS ZIP must contain one embedded update key.");
+const embeddedKey = execFileSync("unzip", ["-p", macZip, keyEntries[0]], { encoding: "utf8" });
 const releaseKey = process.env.CUBICLE_MAC_UPDATE_PUBLIC_KEY;
 assert.ok(releaseKey);
 assert.deepEqual(
