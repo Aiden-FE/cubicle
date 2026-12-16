@@ -150,3 +150,89 @@ test("only a confirmed preview publishes a service event and becomes available t
   const { roles } = /** @type {{roles: {key: string}[]}} */ (reply.payload);
   assert.ok(roles.some((role) => role.key === "proofreader"));
 });
+
+test("local and GitHub scans isolate nested skills and confirm multiple independent previews", async t => {
+  const dir = workspace(t);
+  const root = path.join(dir,"source");
+  const files = new Map([["SKILL.md",markdown],["doc.txt","data"],[".env","secret"],
+    ["one/SKILL.md",markdown.replace("proofread","child")],["one/sub/SKILL.md","broken"]]);
+  fs.mkdirSync(path.join(root,"one/sub"),{recursive:true});
+  for (const [file,value] of files) fs.writeFileSync(path.join(root,file),value);
+  const tree = [...files].map(([file,value])=>({path:file,type:"blob",mode:"100644",size:value.length,
+    sha:createHash("sha1").update("blob "+value.length+"\0"+value).digest("hex")}));
+  for (const origin of /** @type {const} */ (["github","local"])) {
+    const academy = createAcademy({dataDir:path.join(dir,origin),fetch:async url=>String(url).includes("trees/") ?
+      Response.json({tree}) : new Response(files.get(String(url).split(sha+"/")[1]))});
+    const scan = await academy.previewSkill(origin,origin==="local"?root:"https://github.com/example/skills/tree/"+sha);
+    assert.ok("choices" in scan && scan.choices);
+    assert.deepEqual(scan.choices.map(c=>c.name),[".","one","one/sub"]);
+    const [a,b,bad] = scan.choices;
+    const parent = await academy.previewChoice(a.token);
+    const child = await academy.previewChoice(b.token);
+    await assert.rejects(academy.previewChoice(bad.token),/YAML/);
+    assert.deepEqual(parent.files,["SKILL.md","doc.txt"]);
+    assert.deepEqual(child.files,["SKILL.md"]);
+    assert.equal((await academy.snapshot()).installed.length,0);
+    academy.batches.submit({confirmed:true,installs:[parent.entry,child.entry]});
+    await academy.batches.idle();
+    assert.equal((await academy.snapshot()).installed.length,2);
+  }
+});
+
+test("invalid attachments stay isolated and size limits apply per selected skill", async t=>{
+  const root=workspace(t);
+  const source=path.join(root,"source");
+  for (const folder of ["large","ok"]) {
+    fs.mkdirSync(path.join(source,folder),{recursive:true});
+    fs.writeFileSync(path.join(source,folder,"SKILL.md"),markdown);
+  }
+  fs.writeFileSync(path.join(source,"large","data"),"");
+  fs.truncateSync(path.join(source,"large","data"),17*1024*1024);
+  const academy=createAcademy({dataDir:path.join(root,"data")});
+  const scan=await academy.previewSkill("local",source);
+  assert.ok("choices" in scan && scan.choices);
+  await assert.rejects(academy.previewChoice(scan.choices.find(i=>i.name==="large")?.token),/16 MiB/);
+  await assert.rejects(academy.previewChoice(source));
+  assert.equal((await academy.previewChoice(scan.choices.find(i=>i.name==="ok")?.token)).entry.name,"proofread");
+});
+
+test("a pending import resumes with reviewed bytes even when the source was edited or removed",async t=>{
+  const dir=workspace(t), dataDir=path.join(dir,"data"), source=path.join(dir,"source");
+  fs.mkdirSync(source);
+  fs.writeFileSync(path.join(source,"SKILL.md"),markdown);
+  const first=createAcademy({dataDir});
+  const preview=await first.previewSkill("local",source);
+  assert.ok("entry" in preview);
+  const job=first.batches.submit({confirmed:true,installs:[preview.entry]});
+  first.batches.pause();
+  await first.batches.idle();
+  fs.writeFileSync(path.join(source,"SKILL.md"),"changed");
+  const next=createAcademy({dataDir});
+  assert.equal((await next.snapshot()).installed.length,0);
+  next.batches.resume(job.id);
+  await next.batches.idle();
+  assert.equal((await next.snapshot()).installed[0].sha256,preview.entry.sha256);
+});
+
+test("manual v3 wins over a pending v1 to v2 change while a separate addition still succeeds",async t=>{
+  const dir=workspace(t), source=path.join(dir,"source");
+  const academy=createAcademy({dataDir:path.join(dir,"data")});
+  fs.mkdirSync(source);
+  /** @param {string} body */
+  async function install(body){
+    fs.writeFileSync(path.join(source,"SKILL.md"),body);
+    const p=await academy.previewSkill("local",source);
+    assert.ok("entry" in p);
+    return academy.installSkill({...p.entry,confirmed:true});
+  }
+  const [a,b,c,d]=[await install(markdown),await install(markdown+"2"),await install(markdown+"3"),await install(markdown.replace("proofread","another"))];
+  await academy.saveRole({key:"dev",name:"Dev",resources:[a]});
+  const job=academy.batches.submit({confirmed:true,installs:[],targets:[{key:"dev",changes:[
+    {slot:"skill:"+a.id,before:{ref:a},after:{ref:b}},{slot:"skill:"+d.id,before:null,after:{ref:d}}]}]});
+  await academy.saveRole({key:"dev",resources:[c],tools:["read"]});
+  await academy.batches.idle();
+  const pin=academy.pinRole({key:"dev"});
+  assert.deepEqual(pin.resources.map(r=>r.sha256),[d.sha256,c.sha256]);
+  assert.deepEqual(pin.tools,["read"]);
+  assert.match(academy.batches.detail(job.id).targets[0].changes[0].message,/冲突/);
+});

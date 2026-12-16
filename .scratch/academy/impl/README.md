@@ -18,8 +18,16 @@
 | 10 | [版本升级与资源归档](10-resource-lifecycle.md) | 09 |
 | 11 | [角色包导出与预检](11-role-export.md) | 09 |
 | 12 | [角色包导入与依赖修复](12-role-import.md) | 10, 11 |
+| 13 | [官方技能批量安装](13-bulk-install.md) | 06 |
+| 14 | [第三方技能批量导入](14-bulk-import.md) | 13 |
+| 15 | [批量分配与角色技能编辑](15-bulk-assignment.md) | 07, 10, 14 |
+| 16 | [跨角色能力配置](16-bulk-capabilities.md) | 09, 15 |
+| 17 | [后台队列与恢复](17-batch-queue.md) | 16 |
+| 18 | [操作历史与撤销](18-batch-undo.md) | 17 |
 
 07–12 以[学院角色配置与分享](../../../docs/academy-roles.md)和 [Cubicle 原生学院](../../cubicle/issues/17-embedded-pi-academy-git.md)为准。07 与 08 都可从 06 开始。下方 Neo 依赖仅涉及历史方案。
+
+13–18 对应[学院批量管理设计与验收索引](../../../docs/academy-bulk-management.md#决策与验收索引)及 [ADR 0007](../../../docs/adr/0007-academy-batch-results-and-undo.md)。从 13 号票开始，复用当前学院的技能安装、角色配置与授权能力。
 
 ## 跨仓库依赖
 

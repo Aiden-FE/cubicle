@@ -991,6 +991,9 @@ export function createService({ store, settings, hostInfo, runManager, git, duty
       return { payload: { role }, event: { reason: "academy.role.save", roleKey: role.key } };
     },
 
+    async "academy.skill.choice"(payload) {
+      return { payload: await requireAcademy().previewChoice(payload) };
+    },
     async "academy.skill.github"(payload) {
       return { payload: await requireAcademy().previewSkill("github", payload) };
     },
@@ -1032,6 +1035,33 @@ export function createService({ store, settings, hostInfo, runManager, git, duty
       return { payload: { tools: await requireAcademy().connectors.test(/** @type {{ref?: unknown}} */ (payload).ref, companyId, context) } };
     },
 
+    "academy.batch.undoInfo"() {
+      return { payload: requireAcademy().batches.undoInfo() };
+    },
+    "academy.batch.undo"(payload) {
+      const targets = requireAcademy().batches.undo(payload);
+      const restored = targets.flatMap(t=>t.changes.filter(c=>c.status==="done")).length;
+      const issues = targets.flatMap(t=>t.changes.filter(c=>c.status!=="done").map(c=>t.key+" / "+c.slot+" "+c.message));
+      return { payload: {restored,issues}, event: {reason:"academy.batch.undo"} };
+    },
+    "academy.batch.list"() {
+      return { payload: requireAcademy().batches.list() };
+    },
+    "academy.batch.cancel"(payload) {
+      return { payload: requireAcademy().batches.cancel(payload) };
+    },
+    "academy.batch.resume"(payload) {
+      return { payload: requireAcademy().batches.resume(payload) };
+    },
+    "academy.batch.submit"(payload) {
+      return { payload: requireAcademy().batches.submit(payload) };
+    },
+    "academy.batch.detail"(payload) {
+      return { payload: requireAcademy().batches.page(payload) };
+    },
+    "academy.batch.retry"(payload) {
+      return { payload: requireAcademy().batches.retry(payload) };
+    },
     async "academy.install"(payload) {
       const result = await requireAcademy().install(payload);
       return { payload: result, event: { reason: "academy.install" } };
