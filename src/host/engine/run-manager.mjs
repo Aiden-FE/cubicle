@@ -44,7 +44,7 @@ const HISTORY_CAP = 400;
  * @typedef {{ prompt(text: string): Promise<void>, abort(): Promise<void>, retire?(): void | Promise<void>, sessionFile(): string | null }} LiveSession
  * @typedef {{ fingerprint: string, rolePersona?: string, skillPaths?: string[], extensionPaths?: string[], mcpServers?: import("../academy/neo-mcp.mjs").McpServers,
  *   mcpConnectors?: import("../academy/mcp-grants.mjs").PinnedConnector[] }} AcademyAssembly
- * @typedef {{ employee: unknown, session: EmployeeSessionRow, instructions: string, assembly?: AcademyAssembly | null, gitIdentity?: import('../git/runtime.mjs').GitIdentity, toolEnv?: NodeJS.ProcessEnv, onEvent: (event: NormalizedEvent) => void }} AdapterInput
+ * @typedef {{ employee: unknown, session: EmployeeSessionRow, instructions: string, assembly?: AcademyAssembly | null, gitIdentity?: import('../git/runtime.mjs').GitIdentity, toolEnv?: NodeJS.ProcessEnv, bindings?: Record<string,unknown>, config?: ReturnType<ReturnType<import("../scoped-settings.mjs").createScopedSettings>["runtime"]>, onEvent: (event: NormalizedEvent) => void }} AdapterInput
  *
  * @typedef {object} ActiveRun
  * @property {RunRow} run
@@ -84,6 +84,8 @@ const HISTORY_CAP = 400;
  * @param {(finished: TaskRunFinished) => void | Promise<void>} [options.onTaskRunFinished] task-runs-only hook (ticket 05 artifact collection)
  * @param {(taskId: number) => void} [options.onTaskArtifactsReady] after an async artifact hook settles (UI refresh)
  * @param {ReturnType<import('../git/worktrees.mjs').createTaskWorktrees>} [options.taskWorktrees]
+ * @param {ReturnType<import("../scoped-settings.mjs").createScopedSettings>} [options.settings]
+ * @param {() => Record<string, unknown>} [options.snapshotBindings]
  * @param {boolean} [options.gitExecution]
  * @param {number} [options.drainTimeoutMs] cancel/abort waits this long for the engine's own settle before forcing the end
  * @param {number} [options.runTimeoutMs] a run that never settles is force-cancelled after this long
@@ -96,6 +98,8 @@ export function createRunManager({
   onTaskRunFinished,
   onTaskArtifactsReady,
   taskWorktrees,
+  settings,
+  snapshotBindings,
   gitExecution = Boolean(taskWorktrees),
   drainTimeoutMs = 4000,
   runTimeoutMs = 30 * 60_000,
@@ -483,17 +487,21 @@ export function createRunManager({
     /** @type {LiveSession | null} */
     let openedMcp = null;
     try {
+      const bindings = snapshotBindings?.();
+      const config = settings?.runtime(settings.forGroup(
+        taskId === null ? store.groupOfEmployee(session.employeeId) : store.taskById(taskId)?.groupId ?? null,
+        /** @type {{ companyId: number }} */ (employee).companyId));
       if (worktree && taskId !== null) {
         if (!taskWorktrees) throw appError("worktree_unavailable", "工单工作区运行时尚未配置。");
         const ready = await taskWorktrees.ensure(worktree, { reopen: worktree.head !== null || worktree.releasedAt !== null });
         store.recordTaskWorktree(taskId, { head: ready.head, releasedAt: null, reason: null });
       }
       if (runRef.finished || runRef.aborted) return;
-      const configuredIdentity = gitExecution ? store.getGitIdentity() : undefined;
+      const configuredIdentity = gitExecution ? config?.identity ?? store.getGitIdentity() : undefined;
       const gitIdentity = configuredIdentity && (worktree || existsSync(path.join(session.workspaceDir, ".git")))
         ? await resolveGitIdentity(session.workspaceDir, configuredIdentity)
         : configuredIdentity;
-      const toolEnv = gitIdentity && gitToolEnvironment(gitIdentity);
+      const toolEnv = gitIdentity && gitToolEnvironment(gitIdentity, { env: config?.env });
       if (runRef.finished || runRef.aborted) return;
       const tools = employeeToolOverride(employee, runRef.run.engine);
       // 票 a02: academy assembly first — the role's links/MCP config must be
@@ -510,7 +518,7 @@ export function createRunManager({
       // DSH sessions share one per-employee process. Keep one live handle per
       // engine while retaining a separate on-disk resume pointer per workspace.
       if (previous !== undefined && previous !== session.id) await retireSession(previous);
-      const fingerprint = JSON.stringify([adapterFingerprint, assembly?.fingerprint ?? null, instructions, tools ?? null, gitIdentity ?? null]);
+      const fingerprint = JSON.stringify([config?.fingerprint, adapterFingerprint, assembly?.fingerprint ?? null, instructions, tools ?? null, gitIdentity ?? null]);
       if (runRef.finished || runRef.aborted) return;
       let handle = liveSessions.get(session.id) ?? null;
       if (handle && ((sessionFingerprints.get(session.id) ?? null) !== fingerprint || assembly?.mcpConnectors?.length)) {
@@ -527,6 +535,8 @@ export function createRunManager({
           instructions,
           assembly,
           gitIdentity,
+          config,
+          bindings,
           toolEnv,
           onEvent: (event) => {
             // A reused session routes to the current run. Managed tasks hold

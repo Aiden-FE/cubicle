@@ -42,6 +42,8 @@ export const RENDERER_METHODS = new Set([
   "task.detail",
   "task.gitAudit",
   "task.releaseWorktree",
+  "settings.scoped.get",
+  "settings.scoped.set",
   "settings.gitIdentity.get",
   "settings.gitIdentity.set",
   "settings.network.get",

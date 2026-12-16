@@ -499,3 +499,41 @@
 .roster-edit {
   margin-left: auto;
 }
+
+.scope-picker, .scoped-heading, .scope-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.scope-picker {
+  margin: auto 0 auto auto;
+  flex: none;
+  padding: 3px;
+  gap: 2px;
+  border-radius: 10px;
+  background: #efe9df;
+}
+.scope-picker button {
+  font: inherit;
+  font-size: 13px;
+  padding: 6px 14px;
+  border-radius: 8px;
+  color: var(--ink-soft);
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+}
+.scope-picker button[aria-pressed="true"] {
+  background: var(--paper-raised);
+  box-shadow: 0 1px 4px #33241124;
+  color: var(--ink);
+  font-weight: 600;
+}
+.scope-picker button:disabled { opacity: .5; cursor: default; }
+.scoped-heading { justify-content: space-between; }
+.scope-row { font-size: 13px; border-bottom: 1px solid var(--line); padding: 10px 0; }
+.scope-row > div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.scope-row small { display: block; color: var(--ink-soft); padding-top: 4px; }
+.settings-header > div:first-child { min-width: 0; }
+.settings-subtitle { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.settings-modal [hidden] { display: none; }

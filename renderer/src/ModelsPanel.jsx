@@ -1,3 +1,4 @@
+import { sourceName } from "./ScopedPanels.jsx";
 import React, { useCallback, useEffect, useState } from "react";
 import { MODEL_PROTOCOLS, REASONING_LEVELS, defaultReasoningLevels } from "../../src/shared/model-catalog.mjs";
 
@@ -16,6 +17,7 @@ import { MODEL_PROTOCOLS, REASONING_LEVELS, defaultReasoningLevels } from "../..
  * @property {Record<string, string | null> | null} reasoningLevels
  *
  * @typedef {object} PublicProvider
+ * @property {string} source
  * @property {string} key
  * @property {string} displayName
  * @property {string} baseUrl
@@ -25,12 +27,16 @@ import { MODEL_PROTOCOLS, REASONING_LEVELS, defaultReasoningLevels } from "../..
  * @property {PublicModel[]} models
  *
  * @typedef {object} PublicLibrary
+ * @property {string} current
+ * @property {boolean} explicitDefault
+ * @property {string} defaultSource
  * @property {PublicProvider[]} providers
  * @property {{ providerKey: string | null, modelId: string | null, ref: string | null }} defaults
  * @property {{ engine: string, protocols: string[], compatibleRefs: string[] }[]} engines
  * @property {string | null} loadError
  */
-export function ModelsPanel() {
+/** @param {{scope:object}} props */
+export function ModelsPanel({ scope }) {
   const [library, setLibrary] = useState(/** @type {PublicLibrary | null} */ (null));
   const [error, setError] = useState(/** @type {string | null} */ (null));
   const [note, setNote] = useState(/** @type {string | null} */ (null));
@@ -44,11 +50,11 @@ export function ModelsPanel() {
 
   const load = useCallback(async () => {
     try {
-      const data = /** @type {PublicLibrary} */ (await window.cubicle.invoke("model.library"));
+      const data = /** @type {PublicLibrary} */ (await window.cubicle.invoke("model.library", { scope }));
       setLibrary(data);
       setError(data.loadError ?? null);
     } catch (err) {
-      setError(/** @type {any} */ (err).code ?? "model_library_failed");
+      setError(/** @type {any} */ (err).message ?? "model_library_failed");
     }
   }, []);
 
@@ -95,7 +101,7 @@ export function ModelsPanel() {
       baseUrl: provider?.baseUrl ?? "",
       protocol: provider?.protocol ?? "openai-responses",
       apiKey: "",
-      masked: provider?.apiKeyMasked ?? "",
+      masked: provider?.source === library?.current ? provider?.apiKeyMasked : "",
     });
   }
 
@@ -127,7 +133,7 @@ export function ModelsPanel() {
     setTestResult({ key: `${providerKey}/${model.id}`, text: "测试中…", ok: true });
     try {
       const result = /** @type {any} */ (
-        await window.cubicle.invoke("model.test", { providerKey, modelId: model.id })
+        await window.cubicle.invoke("model.test", { scope, providerKey, modelId: model.id })
       );
       setTestResult({ key: `${providerKey}/${model.id}`, text: result.detail, ok: result.ok });
     } catch (err) {
@@ -151,7 +157,7 @@ export function ModelsPanel() {
             <div>
               <div className="settings-section-title">模型库</div>
               <div className="settings-section-hint">
-                这些连接和模型供内置 pi 使用。
+                覆盖供应商会复制当前模型列表。首次覆盖、更改地址或协议时需填写独立的 API Key。
               </div>
             </div>
             <button type="button" className="settings-primary" data-testid="provider-add" disabled={busy} onClick={() => openProvider(null)}>
@@ -172,20 +178,20 @@ export function ModelsPanel() {
                   <div className="provider-identity">
                     <span className="provider-name" data-testid="provider-name">{provider.displayName}</span>
                     <span className="provider-tag">{provider.protocol === "openai-responses" ? "Responses" : "Chat"}</span>
-                    <span className="provider-key">{provider.key}</span>
+                    <span className="provider-key">{provider.key} · {sourceName(provider.source)}</span>
                   </div>
                   <div className="provider-actions">
                     <button type="button" className="task-mini-button" data-testid="provider-edit" onClick={() => openProvider(provider)}>
-                      编辑
+                      {provider.source === library?.current ? "编辑" : "覆盖"}
                     </button>
                     <button
                       type="button"
                       className={confirmDelete === provider.key ? "task-mini-button task-mini-danger" : "task-mini-button"}
                       data-testid="provider-delete"
-                      disabled={busy}
-                      onClick={() => (confirmDelete === provider.key ? void run(() => window.cubicle.invoke("model.provider.delete", { providerKey: provider.key }), "供应商已删除，引用它的员工已回迁默认模型。") : toggleDelete(provider.key))}
+                      hidden={provider.source !== library?.current} disabled={busy}
+                      onClick={() => (confirmDelete === provider.key ? void run(() => window.cubicle.invoke("model.provider.delete", { scope, providerKey: provider.key }), "已移除本级供应商，员工的模型选择保持不变。") : toggleDelete(provider.key))}
                     >
-                      {confirmDelete === provider.key ? "再点一次删除" : "删除"}
+                      {confirmDelete === provider.key ? "确认移除" : library?.current === "global" ? "删除" : "移除本级配置"}
                     </button>
                   </div>
                 </div>
@@ -225,19 +231,19 @@ export function ModelsPanel() {
                         >
                           测试连接
                         </button>
-                        <button type="button" className="task-mini-button" data-testid="model-edit" onClick={() => openModel(provider, model)}>
+                        <button type="button" className="task-mini-button" data-testid="model-edit" hidden={provider.source !== library?.current} onClick={() => openModel(provider, model)}>
                           编辑
                         </button>
                         <button
                           type="button"
                           className={confirmDelete === `${provider.key}/${model.id}` ? "task-mini-button task-mini-danger" : "task-mini-button"}
-                          data-testid="model-delete"
+                          data-testid="model-delete" hidden={provider.source !== library?.current}
                           disabled={busy}
                           onClick={() =>
                             confirmDelete === `${provider.key}/${model.id}`
                               ? void run(
-                                  () => window.cubicle.invoke("model.model.delete", { providerKey: provider.key, modelId: model.id }),
-                                  "模型已删除，引用它的员工已回迁默认模型。",
+                                  () => window.cubicle.invoke("model.model.delete", { scope, providerKey: provider.key, modelId: model.id }),
+                                  "已删除模型，请为受影响的员工重新选择模型。",
                                 )
                               : setConfirmDelete(`${provider.key}/${model.id}`)
                           }
@@ -252,7 +258,7 @@ export function ModelsPanel() {
                       ) : null}
                     </div>
                   ))}
-                  <button type="button" className="settings-secondary" data-testid="model-add" disabled={busy} onClick={() => openModel(provider, null)}>
+                  <button type="button" className="settings-secondary" data-testid="model-add" hidden={provider.source !== library?.current} disabled={busy} onClick={() => openModel(provider, null)}>
                     添加模型
                   </button>
                 </div>
@@ -262,8 +268,11 @@ export function ModelsPanel() {
 
           {providers.length > 0 ? (
             <div className="settings-defaults" data-testid="model-defaults">
-              <div className="settings-section-title">默认模型</div>
-              <div className="settings-section-hint">员工/角色没有指定模型时用它；未指定则取第一个兼容模型。</div>
+              <div className="settings-section-title scoped-heading">招聘默认模型 · {sourceName(library?.defaultSource)}
+                {library?.explicitDefault && library.current !== "global" && library.current === library.defaultSource &&
+                  <button className="task-mini-button" onClick={() => void run(() => window.cubicle.invoke("model.defaults.set", { scope, clear: true }))}>恢复继承</button>}
+              </div>
+              <div className="settings-section-hint">用于新招聘的默认选择。已聘员工保留自己的模型和推理等级。</div>
               <div className="settings-form-row">
                 <label className="settings-field">
                   默认供应商
@@ -273,7 +282,7 @@ export function ModelsPanel() {
                     onChange={(event) => {
                       const provider = providers.find((entry) => entry.key === event.target.value);
                       const model = provider?.models[0];
-                      if (provider && model) void run(() => window.cubicle.invoke("model.defaults.set", { providerKey: provider.key, modelId: model.id }), "默认模型已更新。");
+                      if (provider && model) void run(() => window.cubicle.invoke("model.defaults.set", { scope, providerKey: provider.key, modelId: model.id }), "默认模型已更新。");
                     }}
                   >
                     {providers.map((provider) => (
@@ -288,7 +297,7 @@ export function ModelsPanel() {
                     value={library.defaults.modelId ?? defaultModels[0]?.id ?? ""}
                     onChange={(event) => {
                       if (!defaultProvider) return;
-                      void run(() => window.cubicle.invoke("model.defaults.set", { providerKey: defaultProvider.key, modelId: event.target.value }), "默认模型已更新。");
+                      void run(() => window.cubicle.invoke("model.defaults.set", { scope, providerKey: defaultProvider.key, modelId: event.target.value }), "默认模型已更新。");
                     }}
                   >
                     {defaultModels.map((model) => (
@@ -340,7 +349,7 @@ export function ModelsPanel() {
                   data-testid="provider-form-key"
                   type="password"
                   value={providerForm.apiKey}
-                  placeholder={providerForm.mode === "edit" ? `已保存 ${providerForm.masked}，留空不修改` : "sk-…"}
+                  placeholder={providerForm.masked ? `已保存 ${providerForm.masked}，留空不修改` : "sk-…"}
                   onChange={(event) => setProviderForm({ ...providerForm, apiKey: event.target.value })}
                 />
               </label>
@@ -354,7 +363,7 @@ export function ModelsPanel() {
                   onClick={() => {
                     void run(
                       () =>
-                        window.cubicle.invoke("model.provider.save", {
+                        window.cubicle.invoke("model.provider.save", { scope,
                           key: providerForm.mode === "edit" ? providerForm.key : undefined,
                           displayName: providerForm.displayName,
                           baseUrl: providerForm.baseUrl,
@@ -538,7 +547,7 @@ export function ModelsPanel() {
                     const maxTokens = Math.min(Number(modelForm.maxTokens), contextWindow);
                     void run(
                       () =>
-                        window.cubicle.invoke("model.model.save", {
+                        window.cubicle.invoke("model.model.save", { scope,
                           providerKey: modelForm.providerKey,
                           id: modelForm.id,
                           displayName: modelForm.displayName,

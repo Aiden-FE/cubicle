@@ -45,6 +45,7 @@ export function App() {
   const [dutyOpen, setDutyOpen] = useState(false);
   const [academyOpen, setAcademyOpen] = useState(false);
   const [offDuty, setOffDuty] = useState(false);
+  const [settingsLevel, setSettingsLevel] = useState("global");
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [editEmployee, setEditEmployee] = useState(/** @type {RosterEmployeeData | null} */ (null));
   const [onboardingDismissed, setOnboardingDismissed] = useState(false);
@@ -105,7 +106,8 @@ export function App() {
   }, [academyOpen, closeLeftOverlays]);
 
   /** Settings is the global modal: it clears every other overlay (Q20 A). */
-  const openSettings = useCallback(() => {
+  const openSettings = useCallback((level = "global") => {
+    setSettingsLevel(level);
     closeAllOverlays();
     setHireDesk(null);
     setSettingsOpen(true);
@@ -348,13 +350,13 @@ export function App() {
         data-testid="settings-open"
         aria-expanded={settingsOpen ? "true" : "false"}
         aria-label="打开设置"
-        onClick={openSettings}
+        onClick={() => openSettings()}
       >
         ⚙ 设置
       </button>
       {/* 左轨五入口：公司切换 / 工单台 / 花名册 / 上下班 / 学院。工单创建与列表只在
           浮层，主画布永远是办公室（硬约束）。 */}
-      <LeftRail
+      <LeftRail onSettings={openSettings}
         snapshot={snapshot}
         onChanged={() => void refresh()}
         benchOpen={benchOpen}
@@ -397,7 +399,7 @@ export function App() {
       {hireDesk ? <HireModal desk={hireDesk} onClose={() => setHireDesk(null)} /> : null}
       {chatEmployee ? <ChatOverlay employee={chatEmployee} onClose={() => setChatEmployee(null)} /> : null}
       {settingsOpen ? (
-        <SettingsModal
+        <SettingsModal snapshot={snapshot} initialLevel={settingsLevel}
           viewPrefs={viewPrefs}
           setViewPref={setViewPref}
           status={status}

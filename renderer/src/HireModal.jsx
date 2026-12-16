@@ -36,7 +36,7 @@ export function HireModal({ desk, onClose }) {
 
   const role = roles?.find((entry) => entry.id === roleId) ?? null;
   const models = compatibleModels(library, "pi");
-  const selectedModel = models.find((entry) => entry.ref === modelRef) ?? models[0] ?? null;
+  const selectedModel = models.find((entry) => entry.ref === (modelRef || library?.defaults?.ref)) ?? models[0] ?? null;
   const levels = reasoningLevels(selectedModel);
   const effectiveReasoning = chooseReasoning(levels, reasoning);
   const needsConsent = draft.needsConfirmation && !draft.confirmed;
@@ -46,7 +46,7 @@ export function HireModal({ desk, onClose }) {
     let alive = true;
     Promise.all([
       window.cubicle.invoke("role.list"),
-      window.cubicle.invoke("model.library"),
+      window.cubicle.invoke("model.library", { deskId: desk.id }),
     ])
       .then(([roleList, modelLibrary]) => {
         if (!alive) return;

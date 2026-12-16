@@ -27,7 +27,7 @@ export function EmployeeEditModal({ employee, onClose, onSaved }) {
 
   useEffect(() => {
     let alive = true;
-    window.cubicle.invoke("model.library")
+    window.cubicle.invoke("model.library", { employeeId: employee.id })
       .then((modelLibrary) => {
         if (!alive) return;
         setLibrary(modelLibrary);

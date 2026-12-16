@@ -10,6 +10,7 @@ import { MCP_PATH_PLACEHOLDER, UNCONFIGURED_MCP_URL } from "./role-package-forma
 /** @typedef {import("./catalog.mjs").ResourceRef} ResourceRef */
 /** @typedef {{name: string, description: string}} DiscoveredTool */
 
+/** @typedef {{groupId?:number, env?:NodeJS.ProcessEnv, bindings?:Record<string, unknown>}} Context */
 const toolsFile = "mcp-tools.json";
 const envRef = /^env:([A-Za-z_][A-Za-z0-9_]{0,127})$/;
 const variableInterpolation = /^\$\{([A-Za-z_][A-Za-z0-9_]{0,127})\}$/;
@@ -39,7 +40,7 @@ export function createMcpConnectors(local, { key, env = process.env } = {}) {
   /** @param {string} file @param {number} limit */
   const readState = (file, limit) => record(local.stateFile(file, limit)) ?? {};
 
-  /** @param {ResourceRef} ref @param {number} companyId @returns {DiscoveredTool[]} */
+  /** @param {ResourceRef} ref @param {number|string} companyId @returns {DiscoveredTool[]} */
   function discovered(ref, companyId) {
     const saved = readState(toolsFile, 16 * 1024 * 1024)[`${companyId}:${resourceKey(ref)}:${ref.sha256}`];
     return Array.isArray(saved) ? saved : [];
@@ -155,41 +156,41 @@ export function createMcpConnectors(local, { key, env = process.env } = {}) {
     return entries;
   }
 
-  /** @param {unknown} input @param {number} companyId */
-  function inspect(input, companyId) {
+  /** @param {unknown} input @param {number} companyId @param {Context} [context] */
+  function inspect(input, companyId, context = {}) {
     const { entry, server, ref } = readConnector(input);
     return {
-      entry, server, tools: discovered(ref, companyId), canEncrypt: credentials.canEncrypt,
-      bindings: credentials.inspect(companyId, credentialId(entry), server),
+      entry, server, tools: discovered(ref, context.groupId ? "group:" + context.groupId : companyId), canEncrypt: credentials.canEncrypt,
+      bindings: credentials.inspect(companyId, credentialId(entry), server, context),
     };
   }
 
-  /** @param {unknown} input @param {number} companyId @param {unknown} patch */
-  function bind(input, companyId, patch) {
+  /** @param {unknown} input @param {number} companyId @param {unknown} patch @param {Context} [context] */
+  function bind(input, companyId, patch, context = {}) {
     const { entry, ref, server } = readConnector(input);
     const change = record(patch);
     const { mode, name, value } = change ?? {};
     if ((mode !== "env" && mode !== "local" && mode !== "clear") || typeof name !== "string" || !credentialNames(server).includes(name)) {
       throw appError("academy_mcp_credential_invalid", "请选择连接器所需的凭据。");
     }
-    credentials.set(companyId, [{ connectorId: credentialId(entry), name, mode, value }]);
-    return inspect(ref, companyId);
+    credentials.set(context.groupId ? "group:" + context.groupId : companyId, [{ connectorId: credentialId(entry), name, mode, value }]);
+    return inspect(ref, companyId, context);
   }
 
-  /** @param {unknown} input @param {number} companyId */
-  function resolve(input, companyId) {
+  /** @param {unknown} input @param {number} companyId @param {Context} [context] */
+  function resolve(input, companyId, context = {}) {
     const { entry, server } = readConnector(input);
     if (server.transport === "http" ? server.url === UNCONFIGURED_MCP_URL
       : [server.command, ...server.args].some((value) => MCP_PATH_PLACEHOLDER.test(value))) {
       throw appError("academy_mcp_setup_required", "请在学院编辑连接器，补齐本机路径或地址。");
     }
-    return credentials.resolve(companyId, credentialId(entry), server, entry.name);
+    return credentials.resolve(companyId, credentialId(entry), server, entry.name, context);
   }
 
-  /** @param {unknown} input @param {number} companyId */
-  async function test(input, companyId) {
+  /** @param {unknown} input @param {number} companyId @param {Context} [context] */
+  async function test(input, companyId, context = {}) {
     const { ref } = readConnector(input);
-    const server = resolve(ref, companyId);
+    const server = resolve(ref, companyId, context);
     const secretValues = Object.values(server.transport === "http" ? server.headers ?? {} : server.env ?? {}).filter(Boolean);
     const client = await connectMcp(server);
     try {
@@ -199,7 +200,7 @@ export function createMcpConnectors(local, { key, env = process.env } = {}) {
           name, description: secretValues.reduce((result, secret) => result.replaceAll(secret, "•••"), typeof description === "string" ? description : "").slice(0, 512),
         }));
       const state = readState(toolsFile, 16 * 1024 * 1024);
-      const key = `${companyId}:${resourceKey(ref)}:${ref.sha256}`;
+      const key = `${context.groupId ? "group:" + context.groupId : companyId}:${resourceKey(ref)}:${ref.sha256}`;
       delete state[key];
       state[key] = tools;
       const keys = Object.keys(state);
@@ -213,5 +214,5 @@ export function createMcpConnectors(local, { key, env = process.env } = {}) {
     }
   }
 
-  return { preview, save, inspect, bind, test, resolve, discovered, managedValues: credentials.managedValues };
+  return { preview, save, inspect, bind, test, resolve, discovered, snapshotBindings: credentials.snapshotBindings, managedValues: credentials.managedValues };
 }

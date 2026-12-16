@@ -95,6 +95,7 @@ function requirePositiveId(payload, field) {
  *
  * @param {{
  *   store: ReturnType<import("./store.mjs").openStore>,
+ *   settings?: ReturnType<import("./scoped-settings.mjs").createScopedSettings>,
  *   hostInfo: { pid: number, startedAt: string },
  *   runManager?: ReturnType<import("./engine/run-manager.mjs").createRunManager>,
  *   git?: Pick<import("./git/reader.mjs").GitReader, "head" | "audit" | "workspace">,
@@ -103,10 +104,10 @@ function requirePositiveId(payload, field) {
  *   academy?: ReturnType<import("./academy/native.mjs").createAcademy>,
  * }} deps
  */
-export function createService({ store, hostInfo, runManager, git, duty, academy, taskWorktrees }) {
-  /** @param {import("./store.mjs").RoleRow} role @param {import("./employee-config.mjs").EmployeeCapabilities} [current] @param {number} [companyId] */
-  async function employeeCatalog(role, current, companyId) {
-    if (academy) return academy.employeeCatalog(role, current, companyId);
+export function createService({ store, settings, hostInfo, runManager, git, duty, academy, taskWorktrees }) {
+  /** @param {import("./store.mjs").RoleRow} role @param {import("./employee-config.mjs").EmployeeCapabilities} [current] @param {number} [companyId] @param {number|null} [groupId] */
+  async function employeeCatalog(role, current, companyId, groupId) {
+    if (academy) return academy.employeeCatalog(role, current, companyId, groupId ? { groupId, env: settings?.runtime({ companyId, groupId }).env } : undefined);
     return { skills: [], mcpServers: [], systemPrompt: role.manifest.persona, tools: role.manifest.tools };
   }
 
@@ -236,8 +237,8 @@ export function createService({ store, hostInfo, runManager, git, duty, academy,
   /**
    * @param {Record<string, unknown>} manifest
    */
-  function resolveChoice(manifest) {
-    return resolveModelForManifest(readModelLibrary(store.dataDir), "pi", manifest);
+  function resolveChoice(manifest, groupId = /** @type {number|null} */ (null)) {
+    return resolveModelForManifest(settings ? settings.read(settings.forGroup(groupId)).library : readModelLibrary(store.dataDir), "pi", manifest);
   }
 
   /**
@@ -310,10 +311,31 @@ export function createService({ store, hostInfo, runManager, git, duty, academy,
     return reassigned;
   }
 
+  /** @param {any} body */
+  function credentialScope(body) {
+    if (settings && body.scope) {
+      const { companyId = 0, groupId } = body.scope;
+      const { env } = settings.runtime(body.scope);
+      return { companyId, context: { groupId, env } };
+    }
+    const companyId = requirePositiveId(body, "companyId");
+    requireCompany(companyId);
+    return { companyId, context: { env: settings?.runtime({ companyId }).env } };
+  }
+
   /**
    * @type {Record<string, (payload: unknown) => { payload: unknown, event?: Record<string, unknown> } | Promise<{ payload: unknown, event?: Record<string, unknown> }>>}
    */
   const methods = {
+    "settings.scoped.get"(payload) {
+      if (!settings) throw appError("settings_unavailable", "设置暂不可用");
+      return { payload: settings.read(/** @type {any} */ (payload).scope).view };
+    },
+    "settings.scoped.set"(payload) {
+      if (!settings) throw appError("settings_unavailable", "设置暂不可用");
+      const data = /** @type {any} */ (payload);
+      return { payload: settings.save(data.scope, data), event: { reason: "settings.scoped.set" } };
+    },
     "office.get"(payload) {
       return { payload: { ...store.officeSnapshot(), host: hostInfo } };
     },
@@ -373,7 +395,8 @@ export function createService({ store, hostInfo, runManager, git, duty, academy,
       if (current.ok) throw appError("workspace_changed", "选中的目录已属于其他 Git 工作树，请重新选择。");
       if (current.code !== "not_a_git_workspace") throw appError(current.code, current.message);
       if (typeof directory !== "string") throw appError("invalid_workspace_path", "请选择有效的目录。");
-      await initializeEmptyWorkspace(directory, store.getGitIdentity());
+      const scope = /** @type {any} */ (payload).scope ?? {};
+      await initializeEmptyWorkspace(directory, settings?.read(scope).identity ?? store.getGitIdentity());
       const { workspaceRoot } = await readGitWorkspace(directory);
       return { payload: { workspaceRoot } };
     },
@@ -395,11 +418,11 @@ export function createService({ store, hostInfo, runManager, git, duty, academy,
         if (!employee) throw appError("unknown_employee", "找不到该员工");
         if (!employee.role) throw appError("unknown_role", "找不到该员工的角色");
         const current = record.latest === true ? undefined : employee.roleSnapshot.capabilities;
-        return { payload: await employeeCatalog(employee.role, current, employee.companyId) };
+        return { payload: await employeeCatalog(employee.role, current, employee.companyId, store.groupOfEmployee(employee.id)) };
       }
       const role = store.listRoles().find((entry) => entry.id === requirePositiveId(payload, "roleId"));
       if (!role) throw appError("unknown_role", "找不到该招聘角色");
-      return { payload: await employeeCatalog(role, undefined, store.officeSnapshot().activeCompanyId) };
+      return { payload: await employeeCatalog(role, undefined, store.officeSnapshot().activeCompanyId, store.activeGroupId()) };
     },
 
     "employee.hire"(payload) {
@@ -425,7 +448,7 @@ export function createService({ store, hostInfo, runManager, git, duty, academy,
         provider: explicit?.provider ?? "",
         model: explicit?.model ?? "default",
         reasoningEffort: explicit?.reasoningEffort ?? null,
-      });
+      }, store.groupOfDesk(deskId));
       /** @param {import("./employee-config.mjs").EmployeeCapabilities} [capabilities] */
       function commit(capabilities) {
         const { employee, desk } = store.hireEmployee({
@@ -480,7 +503,7 @@ export function createService({ store, hostInfo, runManager, git, duty, academy,
               record.reasoningEffort === null
                 ? null
                 : (explicit?.reasoningEffort ?? existing.roleSnapshot.reasoningEffort ?? null),
-          });
+          }, store.groupOfEmployee(employeeId));
           employee = store.updateEmployee({
             ...base,
             engine: "pi",
@@ -994,22 +1017,19 @@ export function createService({ store, hostInfo, runManager, git, duty, academy,
     },
 
     "academy.mcp.inspect"(payload) {
-      const companyId = requirePositiveId(payload, "companyId");
-      requireCompany(companyId);
-      return { payload: requireAcademy().connectors.inspect(/** @type {{ref?: unknown}} */ (payload).ref, companyId) };
+      const { companyId, context } = credentialScope(payload);
+      return { payload: requireAcademy().connectors.inspect(/** @type {{ref?: unknown}} */ (payload).ref, companyId, context) };
     },
 
     "academy.mcp.bind"(payload) {
-      const companyId = requirePositiveId(payload, "companyId");
-      requireCompany(companyId);
+      const { companyId, context } = credentialScope(payload);
       const body = /** @type {{ref?: unknown}} */ (payload);
-      return { payload: requireAcademy().connectors.bind(body.ref, companyId, body) };
+      return { payload: requireAcademy().connectors.bind(body.ref, companyId, body, context) };
     },
 
     async "academy.mcp.test"(payload) {
-      const companyId = requirePositiveId(payload, "companyId");
-      requireCompany(companyId);
-      return { payload: { tools: await requireAcademy().connectors.test(/** @type {{ref?: unknown}} */ (payload).ref, companyId) } };
+      const { companyId, context } = credentialScope(payload);
+      return { payload: { tools: await requireAcademy().connectors.test(/** @type {{ref?: unknown}} */ (payload).ref, companyId, context) } };
     },
 
     async "academy.install"(payload) {
@@ -1017,7 +1037,7 @@ export function createService({ store, hostInfo, runManager, git, duty, academy,
       return { payload: result, event: { reason: "academy.install" } };
     },
 
-      "academy.resource.usage"(payload) {
+    "academy.resource.usage"(payload) {
       return { payload: requireAcademy().lifecycle.usage(payload, runManager?.activeAcademyPins()) };
     },
 
@@ -1133,6 +1153,14 @@ export function createService({ store, hostInfo, runManager, git, duty, academy,
     };
     let outcome;
     try {
+      if (settings && invoke.method.startsWith("model.")) {
+        const body = /** @type {any} */ (invoke.payload ?? {});
+        const scope = body.deskId !== undefined ? settings.forGroup(store.groupOfDesk(requirePositiveId(body, "deskId")))
+          : body.employeeId !== undefined ? settings.forGroup(store.groupOfEmployee(requirePositiveId(body, "employeeId")))
+          : body.scope ?? {};
+        return settings.model(invoke.method, scope, body).then(payload => toResult({ payload,
+          event: ["model.library", "model.test"].includes(invoke.method) ? undefined : { reason: invoke.method } }), failure);
+      }
       outcome = method(invoke.payload);
     } catch (err) {
       return failure(err);

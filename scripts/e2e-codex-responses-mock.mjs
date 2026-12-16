@@ -157,10 +157,10 @@ function planReply(body) {
 }
 
 /**
- * @param {{ planner?: CodexPlanner }} [options]
+ * @param {{ planner?: CodexPlanner, observeAuth?: (authorization?:string) => void }} [options]
  * @returns {Promise<CodexMockServer>}
  */
-export async function startCodexResponsesMock({ planner = planReply } = {}) {
+export async function startCodexResponsesMock({ planner = planReply, observeAuth } = {}) {
   /** @type {CodexMockServer["requests"]} */
   const requests = [];
   let seq = 0;
@@ -179,6 +179,7 @@ export async function startCodexResponsesMock({ planner = planReply } = {}) {
     }
 
     const items = Array.isArray(body?.input) ? body.input : [];
+    observeAuth?.(req.headers.authorization);
     requests.push({
       messageCount: items.length,
       hasFunctionOutput: hasFunctionOutput(body),

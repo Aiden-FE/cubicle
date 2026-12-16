@@ -1673,6 +1673,24 @@ export function openStore({ dataDir }) {
       return rows.map((row) => Number(row.id));
     },
 
+    /** @param {string} scope */
+    settingsFor(scope) {
+      const row = db.prepare("SELECT value FROM meta WHERE key = ?").get("settings:" + scope);
+      return row ? JSON.parse(String(row.value)) : {};
+    },
+
+    /** @param {string} scope @param {object} settings */
+    saveSettings(scope, settings) {
+      db.prepare("INSERT INTO meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+        .run("settings:" + scope, JSON.stringify(settings));
+    },
+
+    /** @param {number} id */
+    groupOfDesk(id) {
+      const row = db.prepare("SELECT group_id FROM desk WHERE id = ?").get(id);
+      return row ? Number(row.group_id) : null;
+    },
+
     getGitIdentity() {
       const row = db.prepare("SELECT value FROM meta WHERE key = 'git_identity'").get();
       return /** @type {import('./git/runtime.mjs').GitIdentity} */ (parseJsonOr(row?.value, DEFAULT_GIT_IDENTITY));
