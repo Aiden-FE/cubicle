@@ -20,9 +20,14 @@ on:
         description: '从 GitHub Raw 下载学院资源'
         type: boolean
         default: false
+      asset_run_id:
+        description: '验证既有发布资产时填写对应的 Release workflow run ID'
+        required: false
+        type: string
 
 jobs:
   verify:
+    if: inputs.asset_run_id == ''
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -190,5 +195,26 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag }}
+          CUBICLE_MAC_UPDATE_PUBLIC_KEY: ${{ vars.CUBICLE_MAC_UPDATE_PUBLIC_KEY }}
+        run: node scripts/verify-release-assets.mjs "$RELEASE_TAG"
+
+  verify-published:
+    if: github.event_name == 'workflow_dispatch' && inputs.asset_run_id != ''
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: 'cubicle-*'
+          merge-multiple: true
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.asset_run_id }}
+      - name: Verify published update files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag }}
           CUBICLE_MAC_UPDATE_PUBLIC_KEY: ${{ vars.CUBICLE_MAC_UPDATE_PUBLIC_KEY }}
         run: node scripts/verify-release-assets.mjs "$RELEASE_TAG"
