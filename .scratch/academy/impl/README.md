@@ -12,6 +12,14 @@
 | 04 | [`e2e:15` 正反断言](04-e2e-15.md) | 01, 02, 03 |
 | 05 | [学院技能管理](05-skill-management.md) | 03 |
 | 06 | [学院浏览与第三方技能](06-external-skills.md) | 05 |
+| 07 | [角色资源摘要与双栏选择器](07-role-resource-picker.md) | 06 |
+| 08 | [MCP 连接器管理与公司凭据](08-mcp-connectors.md) | 06 |
+| 09 | [角色工具授权与执行](09-mcp-grants.md) | 07, 08 |
+| 10 | [版本升级与资源归档](10-resource-lifecycle.md) | 09 |
+| 11 | [角色包导出与预检](11-role-export.md) | 09 |
+| 12 | [角色包导入与依赖修复](12-role-import.md) | 10, 11 |
+
+07–12 以[学院角色配置与分享](../../../docs/academy-roles.md)和 [Cubicle 原生学院](../../cubicle/issues/17-embedded-pi-academy-git.md)为准。07 与 08 都可从 06 开始。下方 Neo 依赖仅涉及历史方案。
 
 ## 跨仓库依赖
 

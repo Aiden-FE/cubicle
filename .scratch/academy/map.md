@@ -46,6 +46,8 @@ Cubicle 里长出一个**学院**：本机级的公共能力资源库（技能 +
 
 ## Decisions so far
 
+- [MCP 服务不可用时如何执行](issues/06-optional-mcp.md)（2026-12-16）在 [Cubicle 原生学院](../cubicle/issues/17-embedded-pi-academy-git.md)中按角色指定必需或可选，默认可选。当前设计见[学院角色配置与分享](../../docs/academy-roles.md)，下方 Neo 方案保留为历史记录。
+
 - [学院的范围与归属](issues/01-academy-scope-ownership.md): 学院 = 本机级共享资源库（技能 + MCP），角色归 Neo，Cubicle 只做应用层；`role` 表降级为投影缓存，招聘钉 hash 不复制内容。
 - [隔离与版本](issues/02-isolation-and-versioning.md): 隔离边界 = 角色（上下文 + 依赖两层）；学院版本不可变；废除公司级覆盖；dsh 的共享 `DSH_HOME` 是必须修的隔离缺口。
 - [领域、资源库与 Neo 票](issues/03-domain-library-and-neo-tickets.md): 领域是跨角色的装配键，落 Neo 的 `library/`；三张 Neo 票按 materialize → library+domain → 角色写口 的顺序提。
