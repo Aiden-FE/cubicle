@@ -128,6 +128,10 @@ contextBridge.exposeInMainWorld("cubicle", {
     return ipcRenderer.invoke("cubicle:open-workspace", employeeId);
   },
 
+  /** @returns {Promise<unknown>} */
+  pickSkillFolder() {
+    return ipcRenderer.invoke("cubicle:pick-skill-folder");
+  },
   /** @returns {Promise<string | null>} */
   pickWorkspaceFolder() {
     return ipcRenderer.invoke("cubicle:pick-workspace-folder");

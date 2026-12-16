@@ -2,11 +2,28 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { appError } from "../../shared/apperror.mjs";
-import { ARTIFACT_LIMIT, hash, identifier, parseJson, readArtifact, readCatalogEntry, resourceKey } from "./catalog.mjs";
+import { ARTIFACT_LIMIT, hash, identifier, parseJson, readArtifact, readCatalogEntry, readRef, record, resourceKey, text } from "./catalog.mjs";
 
 /** @typedef {import('./catalog.mjs').CatalogEntry} CatalogEntry */
 /** @typedef {import('./catalog.mjs').ResourceRef} ResourceRef */
 /** @typedef {import('./catalog.mjs').Artifact} Artifact */
+
+/** @param {unknown} value @returns {CatalogEntry} */
+export function readInstalledEntry(value) {
+  const raw = record(value);
+  if (!raw || raw.origin === undefined) return readCatalogEntry(value);
+  const ref = readRef(raw);
+  const name = text(raw.name, 120)?.trim();
+  const description = text(raw.description, 2000)?.trim();
+  const url = text(raw.url, 4096);
+  const origin = raw.origin;
+  if (ref.kind !== "skill" || !ref.id.startsWith("import-") || !name || !description || !url
+    || !(origin === "github" && /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/tree\/[a-f0-9]{40}(?:\/|$)/.test(url)
+      || origin === "local" && path.isAbsolute(url))) {
+    throw appError("academy_storage_invalid", "第三方技能来源或说明无效");
+  }
+  return { ...ref, name, description, url, origin };
+}
 
 /** @param {string} directory */
 function checkedDirectory(directory) {
@@ -39,7 +56,7 @@ function optionalFile(file, limit) {
   return fs.readFileSync(file);
 }
 
-/** @param {string} dir @param {Record<string, string>} files */
+/** @param {string} dir @param {Record<string, string | Buffer>} files */
 function verifyPayload(dir, files) {
   const expected = new Set(Object.keys(files));
   const folders = new Set();
@@ -59,7 +76,8 @@ function verifyPayload(dir, files) {
         continue;
       }
       if (!item.isFile() || !expected.delete(key)) throw appError("academy_storage_invalid", `资源含清单外文件：${key}`);
-      const expectedBytes = Buffer.from(files[key], "utf8");
+      const value = files[key];
+      const expectedBytes = typeof value === "string" ? Buffer.from(value, "utf8") : value;
       const actual = optionalFile(location, expectedBytes.length);
       if (!actual?.equals(expectedBytes)) throw appError("academy_storage_invalid", `已安装资源的内容有变动：${key}`);
     }
@@ -103,7 +121,7 @@ export function createLocalAcademy(dataDir) {
     if (!checkedDirectory(path.join(installedRoot, ref.kind))
       || !checkedDirectory(path.dirname(dir)) || !checkedDirectory(dir)) return null;
     const entryDocument = optionalFile(path.join(dir, "entry.json"), 64 * 1024);
-    const entry = readCatalogEntry(entryDocument === null ? null : parseJson(entryDocument, "academy_storage_invalid"));
+    const entry = readInstalledEntry(entryDocument === null ? null : parseJson(entryDocument, "academy_storage_invalid"));
     if (entry.kind !== ref.kind || entry.id !== ref.id || entry.version !== ref.version) {
       throw appError("academy_storage_invalid", "已安装资源信息与本地路径不匹配");
     }

@@ -2,6 +2,18 @@
 
 客户端从 [官方 GitHub Raw 清单](https://raw.githubusercontent.com/Aiden-FE/cubicle/main/academy/catalog.json) 浏览资源。确认时锁定资源类型、ID、版本与 SHA-256。AgentHost 校验下载内容，再以完整目录安装到本机。角色保存版本引用，招聘将这些引用钉入员工，执行时从本机读取。
 
+## 导入第三方技能
+
+在「学院 → 导入技能」输入公开 GitHub 仓库（如 `owner/repo`）、目录链接或 `SKILL.md` 链接。如果仓库包含多个技能，可选择其中一个目录。也可以选择本机上直接含有 `SKILL.md` 的文件夹。私有仓库可先下载到本地。
+
+1. 核对预览中的来源、技能指令和文件清单。技能可能要求员工运行脚本，只安装信任的内容。
+2. 确认后，学院保存预览时的内容。可在「已安装 → 第三方技能」找到它。GitHub 来源锁定到具体提交，本地文件不上传。
+3. 从详情中选择角色，点击「分配给角色」并保存。新员工会使用保存的版本，已有员工需在员工设置中显式更新。
+
+技能说明须为 UTF-8，开头用 `---` 包围 YAML，填写 `name` 和 `description`。正文预览最多显示 65,536 个字符。技能目录中的脚本、图片和模板都会一起保存，跳过 `.git`、`.env`、`.env.*`、`node_modules`、`__pycache__` 和 `.DS_Store`。不支持符号链接。每个包最多 2048 个文件，编码打包后不超过 16 MiB。导入版本从 `0.0.1` 开始，来源或内容变化时递增，不覆盖旧版本。
+
+第三方入口只安装技能。角色模板、MCP 配置和 pi 插件仍从官方清单安装。
+
 ## 目录格式
 
 - [catalog.json](catalog.json) 的 `schemaVersion` 为 `1`。每个资源有 `kind`、`id`、`version`、`name`、`description`、`url`、`sha256`，插件另有 `pi`。下载地址采用 `https://raw.githubusercontent.com/Aiden-FE/cubicle/main/academy/resources/<kind>/<id>/<version>.json`。

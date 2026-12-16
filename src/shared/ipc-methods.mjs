@@ -58,9 +58,12 @@ export const RENDERER_METHODS = new Set([
   "academy.refresh",
   "academy.role.save",
   "academy.install",
+  "academy.skill.github",
+  "academy.skill.install",
 ]);
 
 /** Main-process-only methods (never reachable from a renderer). */
 export const MAIN_ONLY_METHODS = new Set([
+  "academy.skill.local",
   "host.exitStatus", "host.pauseAll", "host.awaitQuiet", "host.prepareUpdate", "host.cancelUpdate", "host.shutdown", "projectGroup.initWorkspace",
 ]);

@@ -320,6 +320,19 @@ ipcMain.handle("cubicle:pick-workspace-folder", async (event) => {
   return result.canceled ? null : result.filePaths[0] ?? null;
 });
 
+ipcMain.handle("cubicle:pick-skill-folder", async (event) => {
+  const owner = mainWindow;
+  const frame = event.senderFrame;
+  if (!owner || frame !== owner.webContents.mainFrame) throw new Error("无法在此窗口选择技能目录");
+  const result = await dialog.showOpenDialog(owner, {
+    title: "选择包含 SKILL.md 的技能文件夹",
+    buttonLabel: "预览技能",
+    properties: ["openDirectory"],
+  });
+  if (result.canceled || !result.filePaths[0] || owner.isDestroyed() || frame !== owner.webContents.mainFrame) return null;
+  return invokeHost("academy.skill.local", { directory: result.filePaths[0] }, 60_000);
+});
+
 let workspaceInitializationPending = false;
 
 ipcMain.handle("cubicle:confirm-initialize-workspace", async (event, workspaceRoot) => {

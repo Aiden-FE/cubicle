@@ -18,9 +18,9 @@ const reserved = new Set(["constructor", "prototype", "__proto__"]);
  * @typedef {{kind: Kind, id: string, version: string, sha256: string}} ResourceRef
  * @typedef {"cli" | "runtime" | "credential" | "service" | "host"} RequirementKind
  * @typedef {{kind: RequirementKind, name: string, detail?: string}} Requirement
- * @typedef {ResourceRef & {name: string, description: string, url: string, pi?: string, requirements?: Requirement[], categories?: string[]}} CatalogEntry
+ * @typedef {ResourceRef & {name: string, description: string, url: string, origin?: "github" | "local", pi?: string, requirements?: Requirement[], categories?: string[]}} CatalogEntry
  * @typedef {import('./neo-mcp.mjs').McpServer} McpServer
- * @typedef {{kind: 'skill', files: Record<string, string>}} SkillArtifact
+ * @typedef {{kind: 'skill', files: Record<string, string | Buffer>}} SkillArtifact
  * @typedef {{kind: 'mcp', server: McpServer}} McpArtifact
  * @typedef {{kind: 'plugin', pi: string, entry: string, files: Record<string, string>}} PluginArtifact
  * @typedef {{kind: 'role', name: string, description: string, persona: string, tools?: string[], resources: ResourceRef[]}} RoleArtifact
@@ -142,7 +142,7 @@ export function readCatalogEntry(value) {
   const name = text(raw.name, 120);
   const description = text(raw.description ?? "", 2000);
   const expected = `${OFFICIAL_ROOT}resources/${ref.kind}/${ref.id}/${ref.version}.json`;
-  if (!name?.trim() || description === null || raw.url !== expected) {
+  if (!name?.trim() || description === null || raw.url !== expected || raw.origin !== undefined) {
     throw appError("academy_catalog_invalid", `学院资源条目无效：${resourceKey(ref)}`);
   }
   const requirements = readRequirements(raw.requirements, ref);
@@ -234,18 +234,19 @@ export function parseJson(bytes, code) {
   }
 }
 
-/** @param {unknown} value */
-function artifactFiles(value) {
+/** @param {unknown} value @param {boolean} [imported] */
+function artifactFiles(value, imported = false) {
   const files = record(value);
   if (!files || Object.keys(files).length > 2048) throw invalidArtifact("文件数量无效");
   const names = new Set();
   const directories = new Map();
   /** @type {[string, string][]} */
   const checked = [];
+  const allowedSegment = imported ? /^[\p{L}\p{M}\p{N} _@.+()\-]{1,96}$/u : /^[A-Za-z0-9_@.+-]{1,96}$/;
   for (const [name, content] of Object.entries(files)) {
     const segments = name.split("/");
     if (name.length > 220 || segments.length > 20 || segments.some((segment) =>
-      !/^[A-Za-z0-9_@.+-]{1,96}$/.test(segment) || segment.endsWith(".")
+      !allowedSegment.test(segment) || /[. ]$/.test(segment)
       || segment.toLowerCase() === ".git" || windowsDevice.test(segment))) {
       throw invalidArtifact(`文件路径无效：${name}`);
     }
@@ -320,8 +321,20 @@ export function readArtifact(bytes, entry) {
   }
   switch (entry.kind) {
     case "skill": {
-      const files = artifactFiles(raw.files);
+      const files = artifactFiles(raw.files, Boolean(entry.origin));
       if (!Object.hasOwn(files, "SKILL.md") || !files["SKILL.md"].trim()) throw invalidArtifact("技能需要 SKILL.md");
+      if (entry.origin) {
+        if (raw.url !== entry.url) throw invalidArtifact("导入来源与记录不符");
+        /** @type {Record<string, string | Buffer>} */
+        const decoded = files;
+        for (const [name, value] of Object.entries(files)) {
+          if (name === "SKILL.md") continue;
+          const bytes = Buffer.from(value, "base64");
+          if (bytes.toString("base64") !== value) throw invalidArtifact("附件编码无效：" + name);
+          decoded[name] = bytes;
+        }
+        return { kind: "skill", files: decoded };
+      }
       return { kind: "skill", files };
     }
     case "plugin": {
