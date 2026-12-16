@@ -5,13 +5,14 @@ import { AcademyBrowser, ResourceDetail } from "./AcademyBrowser.jsx";
 import { SkillImport } from "./SkillImport.jsx";
 import { AcademyMcp } from "./AcademyMcp.jsx";
 import { ResourceLifecycle } from "./ResourceLifecycle.jsx";
+import { RolePackageExport } from "./RolePackageExport.jsx";
 import "./styles-academy.css";
 
 /**
  * @typedef {"skill" | "mcp" | "plugin" | "role"} ResourceKind
  * @typedef {{ kind: ResourceKind, id: string, version: string, sha256: string }} ResourceRef
  * @typedef {{ kind: "cli" | "runtime" | "credential" | "service" | "host", name: string, detail?: string }} ResourceRequirement
- * @typedef {ResourceRef & { key: string, name: string, description: string, url: string, origin?: "github" | "local" | "manual",
+ * @typedef {ResourceRef & { key: string, name: string, description: string, url: string, origin?: "github" | "local" | "manual" | "package",
  *   pi?: string, requirements?: ResourceRequirement[], categories?: string[], compatible: boolean, incompatibility: string | null, installed?: boolean, archived?: boolean }} ResourceEntry
  * @typedef {{tools: string[], required: boolean}} McpGrant
  * @typedef {{ key: string, name: string, tagline: string, persona: string,
@@ -49,6 +50,7 @@ export function AcademyPanel({ onClose, company }) {
   const [view, setView] = useState(/** @type {AcademyView} */ ("catalog"));
   const [detail, setDetail] = useState(/** @type {ResourceEntry | null} */ (null));
   const [managed, setManaged] = useState(/** @type {{ entry: ResourceEntry, replacement?: ResourceEntry } | null} */ (null));
+  const [exporting, setExporting] = useState(false);
   const [importing, setImporting] = useState(false);
   const [modal, setModal] = useState(/** @type {ModalState | null} */ (null));
   const [notice, setNotice] = useState("");
@@ -147,10 +149,12 @@ export function AcademyPanel({ onClose, company }) {
           ))}
         </nav>
         <div className="academy-actions">
-          {view === "roles" ? (
+          {view === "roles" ? (<>
+            <button type="button" className="academy-button" disabled={!snapshot?.roles.length}
+              data-testid="academy-role-package-export" onClick={() => setExporting(true)}>导出角色包</button>
             <button type="button" className="academy-button primary" data-testid="academy-add-roles" disabled={!snapshot}
               onClick={() => openModal({ kind: "edit", role: null })}>新建角色</button>
-          ) : view !== "mcp" && (
+          </>) : view !== "mcp" && (
             <button type="button" className="academy-button primary" data-testid="academy-import" disabled={!snapshot}
               onClick={() => { setNotice(""); setImporting(true); }}>＋ 导入技能</button>
           )}
@@ -209,6 +213,8 @@ export function AcademyPanel({ onClose, company }) {
         onManage={(entry) => { setDetail(null); setManaged({ entry }); }} />}
       {managed && snapshot && <ResourceLifecycle {...managed} installed={snapshot.installed}
         onClose={() => setManaged(null)} onChange={(next) => { setSnapshot(next); setManaged(null); setNotice("资源管理操作已完成。"); }} />}
+      {exporting && snapshot && <RolePackageExport roles={snapshot.roles} onClose={() => setExporting(false)}
+        onSaved={() => { setExporting(false); setNotice("角色包已导出。"); }} />}
       {importing && <SkillImport onClose={() => setImporting(false)} onInstall={completeInstall} />}
       {modal && snapshot && <AcademyModal state={modal} roles={roles} installed={snapshot.installed} company={company}
         onClose={() => setModal(null)} onInstall={completeInstall} onRoleSave={completeRole} />}

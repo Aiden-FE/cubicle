@@ -8,6 +8,7 @@ import { createAcademyRoles } from "./native-roles.mjs";
 import { createSkillImporter } from "./skill-import.mjs";
 import { createMcpConnectors } from "./mcp-connectors.mjs";
 import { createResourceLifecycle } from "./resource-lifecycle.mjs";
+import { createRolePackageExport } from "./role-package-export.mjs";
 
 export { ACADEMY_CATALOG_URL };
 
@@ -21,6 +22,7 @@ export function createAcademy({ dataDir, store, piVersion = "1.8.0", fetch: fetc
   const connectors = createMcpConnectors(local, { key: mcpKey, env: mcpEnv });
   const roles = createAcademyRoles(local, piVersion, connectors);
   const lifecycle = createResourceLifecycle(local, roles, store);
+  const rolePackages = createRolePackageExport(local, roles, connectors.managedValues);
   /** @type {CatalogEntry[]} */
   let catalog = [];
   /** @type {string | null} */
@@ -145,5 +147,5 @@ export function createAcademy({ dataDir, store, piVersion = "1.8.0", fetch: fetc
     return { ...entry, key: resourceKey(entry), ok: true, echo: `已安装 ${entry.name} ${entry.version}`, snapshot: view() };
   }
 
-  return { snapshot, refresh, install, previewSkill: importer.previewSkill, installSkill, connectors, lifecycle, ...roles, saveRole };
+  return { snapshot, refresh, install, previewSkill: importer.previewSkill, installSkill, connectors, lifecycle, rolePackages, ...roles, saveRole };
 }

@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
-import { writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import http from "node:http";
 import path from "node:path";
+import { dialog } from "electron";
 import { click, evalIn, setSelect, typeInto, waitFor } from "./e2e-harness.mjs";
 
 /** @param {import('./e2e-13-runner.mjs').E2EContext} ctx */
@@ -103,12 +104,41 @@ export async function runE2E(ctx) {
     await verifyConnectorFlow(contents);
     add("An imported MCP uses encrypted credentials and reports saved role grants", true);
     add("A referenced MCP cannot be deleted and can be archived and restored", true);
+    await open("academy-view-roles");
+    await verifyRoleExport(contents, path.join(ctx.outDir, "shared.cubicle-role"));
+    add("Electron saves the reviewed role package to the chosen location", true);
   } catch (error) {
     add("Role resource picker", false, error instanceof Error ? error.stack : JSON.stringify(error));
   }
   const ok = checks.length > 0 && checks.every((item) => item.ok);
   await writeFile(path.join(ctx.outDir, "role-resources.json"), JSON.stringify({ ok, checks }, null, 2));
   return ok ? 0 : 1;
+}
+
+/** @param {import("electron").WebContents} contents @param {string} file */
+async function verifyRoleExport(contents, file) {
+  const originalDialog = dialog.showSaveDialog;
+  dialog.showSaveDialog = async () => ({ canceled: false, filePath: file });
+  const modal = '[data-testid="academy-role-export"]';
+  try {
+    await click(contents, '[data-testid="academy-role-package-export"]');
+    await click(contents, `${modal} button[type=submit]`);
+    assert.ok(await waitFor(() => evalIn(contents, `document.querySelector('${modal} .academy-mcp-preview')?.textContent.includes('内部地址')`),
+      { timeoutMs: 4000 }));
+    await click(contents, `${modal} .academy-mcp-preview input[type=checkbox]:nth-of-type(1)`);
+    await click(contents, `${modal} button[type=submit]`);
+    assert.ok(await waitFor(() => evalIn(contents, `document.querySelector('${modal}')?.textContent.includes('我已检查内容')`),
+      { timeoutMs: 4000 }));
+    await click(contents, `${modal} input[type=checkbox]`);
+    await click(contents, `${modal} button[type=submit]`);
+    assert.ok(await waitFor(() => evalIn(contents, `document.querySelector('[data-testid="academy-echo"]')?.textContent.includes('角色包已导出')`),
+      { timeoutMs: 4000 }));
+    const bytes = await readFile(file, "utf8");
+    assert.equal(JSON.parse(bytes).roles[0].key, "picker-fixture");
+    assert.doesNotMatch(bytes, /electron-credential-fixture/);
+  } finally {
+    dialog.showSaveDialog = originalDialog;
+  }
 }
 
 /** @param {import("electron").WebContents} contents */

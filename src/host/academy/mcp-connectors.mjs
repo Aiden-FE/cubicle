@@ -204,5 +204,5 @@ export function createMcpConnectors(local, { key, env = process.env } = {}) {
     }
   }
 
-  return { preview, save, inspect, bind, test, resolve, discovered };
+  return { preview, save, inspect, bind, test, resolve, discovered, managedValues: credentials.managedValues };
 }

@@ -4,7 +4,7 @@ export const KIND_LABELS = { skill: "技能", mcp: "MCP 连接器", plugin: "pi 
 
 /** @param {import("./AcademyPanel.jsx").ResourceEntry} entry */
 export function sourceLabel({ origin }) {
-  return origin ? { github: "GitHub", local: "本地导入", manual: "本机配置" }[origin] : "官方目录";
+  return origin ? { github: "GitHub", local: "本地导入", manual: "本机配置", package: "角色包" }[origin] : "官方目录";
 }
 
 /** @param {ResourceRef} resource @returns {ResourceRef} */

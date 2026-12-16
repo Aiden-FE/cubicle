@@ -1019,6 +1019,15 @@ export function createService({ store, hostInfo, runManager, git, duty, academy,
       return { payload: requireAcademy().lifecycle.usage(payload, runManager?.activeAcademyPins()) };
     },
 
+    "academy.rolePackage.previewExport"(payload) {
+      return { payload: requireAcademy().rolePackages.previewExport(payload) };
+    },
+
+    "academy.rolePackage.exportFile"(payload) {
+      const { bytes, name } = requireAcademy().rolePackages.exportFile(payload);
+      return { payload: { bytes, name } };
+    },
+
     async "academy.resource.change"(payload) {
       const academy = requireAcademy();
       academy.lifecycle.apply(payload, runManager?.activeAcademyPins());

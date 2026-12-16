@@ -318,6 +318,7 @@
 .academy-lifecycle-refs h3 { margin: 0 0 8px; font-size: 14px; }
 .academy-lifecycle-refs label { margin-bottom: 6px; }
 .academy-lifecycle-refs small { display: block; color: var(--ink-soft); }
+.academy-role-package-choices { display: grid; gap: 10px; }
 
 @media (max-width: 800px) {
   .academy-header { gap: 8px 16px; padding: 14px 16px 0; }

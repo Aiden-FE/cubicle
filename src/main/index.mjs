@@ -22,6 +22,7 @@ import { recordHostPid, sweepCrashResidue } from "./crash-residue.mjs";
 import { registerAppUpdates } from "./update-ipc.mjs";
 import { openNetworkSettings } from "./network-settings.mjs";
 import { mcpVaultKey } from "./mcp-vault.mjs";
+import { registerRolePackageIpc } from "./role-package-ipc.mjs";
 import { RENDERER_METHODS } from "../shared/ipc-methods.mjs";
 import { createInvoke, createEvent, createReply, createErrorReply, parseEnvelope, TOPICS } from "../shared/envelope.mjs";
 
@@ -323,6 +324,8 @@ ipcMain.handle("cubicle:pick-workspace-folder", async (event) => {
   });
   return result.canceled ? null : result.filePaths[0] ?? null;
 });
+
+registerRolePackageIpc({ getWindow: () => mainWindow, invokeHost });
 
 ipcMain.handle("cubicle:pick-skill-folder", async (event) => {
   const owner = mainWindow;

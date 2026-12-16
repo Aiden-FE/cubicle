@@ -35,6 +35,9 @@ export function readInstalledEntry(value) {
   if (ref.kind === "mcp" && origin === "manual" && url === "cubicle:mcp" && name && description !== undefined) {
     return { ...ref, name, description, url, origin };
   }
+  if ((ref.kind === "skill" || ref.kind === "mcp") && origin === "package" && url === "cubicle:role-package" && name && description !== undefined) {
+    return { ...ref, name, description, url, origin };
+  }
   if (ref.kind !== "skill" || !ref.id.startsWith("import-") || !name || !description || !url
     || !(origin === "github" && /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/tree\/[a-f0-9]{40}(?:\/|$)/.test(url)
       || origin === "local" && path.isAbsolute(url))) {

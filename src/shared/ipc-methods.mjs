@@ -67,10 +67,12 @@ export const RENDERER_METHODS = new Set([
   "academy.mcp.test",
   "academy.resource.usage",
   "academy.resource.change",
+  "academy.rolePackage.previewExport",
 ]);
 
 /** Main-process-only methods (never reachable from a renderer). */
 export const MAIN_ONLY_METHODS = new Set([
+  "academy.rolePackage.exportFile",
   "academy.skill.local",
   "host.exitStatus", "host.pauseAll", "host.awaitQuiet", "host.prepareUpdate", "host.cancelUpdate", "host.shutdown", "projectGroup.initWorkspace",
 ]);

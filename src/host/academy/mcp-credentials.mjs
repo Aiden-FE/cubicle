@@ -100,5 +100,12 @@ export function createMcpCredentials(local, keySource, env) {
     return server.transport === "http" ? { ...server, headers: resolveMap(server.headers) } : { ...server, env: resolveMap(server.env) };
   }
 
-  return { set, inspect, resolve, get canEncrypt() { return getKey()?.length === 32; } };
+  function managedValues() {
+    const state = read();
+    return [...new Set(Object.keys(state).flatMap((id) => {
+      const value = get(state, id);
+      return value ? [value] : [];
+    }))];
+  }
+  return { set, inspect, resolve, managedValues, get canEncrypt() { return getKey()?.length === 32; } };
 }
