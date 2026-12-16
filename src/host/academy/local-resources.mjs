@@ -4,6 +4,21 @@ import path from "node:path";
 import { appError } from "../../shared/apperror.mjs";
 import { ARTIFACT_LIMIT, hash, identifier, parseJson, readArtifact, readCatalogEntry, readRef, record, resourceKey, text } from "./catalog.mjs";
 
+const renameDelay = new Int32Array(new SharedArrayBuffer(4));
+
+/** @param {string} source @param {string} target */
+function renameAcademyFile(source, target) {
+  for (let attempt = 0; ; attempt++) {
+    try { fs.renameSync(source, target); return; }
+    catch (error) {
+      const code = /** @type {NodeJS.ErrnoException} */ (error).code;
+      if (process.platform !== "win32" || (code !== "EPERM" && code !== "EBUSY") || attempt >= 4) throw error;
+      // A scanner may hold the newly written files open briefly on Windows.
+      Atomics.wait(renameDelay, 0, 0, 15 * (attempt + 1));
+    }
+  }
+}
+
 /** @typedef {import('./catalog.mjs').CatalogEntry} CatalogEntry */
 /** @typedef {import('./catalog.mjs').ResourceRef} ResourceRef */
 /** @typedef {import('./catalog.mjs').Artifact} Artifact */
@@ -17,6 +32,9 @@ export function readInstalledEntry(value) {
   const description = text(raw.description, 2000)?.trim();
   const url = text(raw.url, 4096);
   const origin = raw.origin;
+  if (ref.kind === "mcp" && origin === "manual" && url === "cubicle:mcp" && name && description !== undefined) {
+    return { ...ref, name, description, url, origin };
+  }
   if (ref.kind !== "skill" || !ref.id.startsWith("import-") || !name || !description || !url
     || !(origin === "github" && /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/tree\/[a-f0-9]{40}(?:\/|$)/.test(url)
       || origin === "local" && path.isAbsolute(url))) {
@@ -104,7 +122,7 @@ export function createLocalAcademy(dataDir) {
     try {
       const staged = path.join(stage, name);
       fs.writeFileSync(staged, `${JSON.stringify(value)}\n`, { mode: 0o600, flag: "wx" });
-      fs.renameSync(staged, path.join(root, name));
+      renameAcademyFile(staged, path.join(root, name));
     } finally {
       fs.rmSync(stage, { recursive: true, force: true });
     }
@@ -160,7 +178,7 @@ export function createLocalAcademy(dataDir) {
         }
       }
       // A release becomes visible as a single complete directory.
-      fs.renameSync(stage, dir);
+      renameAcademyFile(stage, dir);
       return entry;
     } finally {
       fs.rmSync(stage, { recursive: true, force: true });
@@ -189,5 +207,17 @@ export function createLocalAcademy(dataDir) {
     return entries.sort((a, b) => resourceKey(a).localeCompare(resourceKey(b)));
   }
 
-  return { stateFile, writeState, entryAt, read, publish, list };
+  /** @param {ResourceRef} ref */
+  function remove(ref) {
+    read(ref);
+    const dir = location(ref);
+    const trash = fs.mkdtempSync(path.join(path.dirname(dir), ".removed-"));
+    try {
+      renameAcademyFile(dir, path.join(trash, "resource"));
+    } finally {
+      fs.rmSync(trash, { recursive: true, force: true, maxRetries: 4 });
+    }
+  }
+
+  return { stateFile, writeState, entryAt, read, publish, list, remove };
 }

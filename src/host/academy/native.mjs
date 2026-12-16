@@ -6,17 +6,19 @@ import {
 import { createLocalAcademy } from "./local-resources.mjs";
 import { createAcademyRoles } from "./native-roles.mjs";
 import { createSkillImporter } from "./skill-import.mjs";
+import { createMcpConnectors } from "./mcp-connectors.mjs";
 
 export { ACADEMY_CATALOG_URL };
 
 /** @typedef {import('./catalog.mjs').CatalogEntry} CatalogEntry */
 /** @typedef {ReturnType<ReturnType<typeof createAcademyRoles>['listRoleProjections']>} RoleProjections */
 
-/** @param {{dataDir: string, store?: {syncRoleProjection(projections: RoleProjections): unknown}, piVersion?: string, fetch?: typeof globalThis.fetch}} options */
-export function createAcademy({ dataDir, store, piVersion = "1.8.0", fetch: fetcher = globalThis.fetch }) {
+/** @param {{dataDir: string, store?: {syncRoleProjection(projections: RoleProjections): unknown}, piVersion?: string, fetch?: typeof globalThis.fetch, mcpKey?: Buffer | (() => Buffer | undefined), mcpEnv?: NodeJS.ProcessEnv}} options */
+export function createAcademy({ dataDir, store, piVersion = "1.8.0", fetch: fetcher = globalThis.fetch, mcpKey, mcpEnv }) {
   const local = createLocalAcademy(dataDir);
   const roles = createAcademyRoles(local, piVersion);
   const importer = createSkillImporter(local, fetcher);
+  const connectors = createMcpConnectors(local, { key: mcpKey, env: mcpEnv });
   /** @type {CatalogEntry[]} */
   let catalog = [];
   /** @type {string | null} */
@@ -139,5 +141,5 @@ export function createAcademy({ dataDir, store, piVersion = "1.8.0", fetch: fetc
     return { ...entry, key: resourceKey(entry), ok: true, echo: `已安装 ${entry.name} ${entry.version}`, snapshot: view() };
   }
 
-  return { snapshot, refresh, install, previewSkill: importer.previewSkill, installSkill, ...roles, saveRole };
+  return { snapshot, refresh, install, previewSkill: importer.previewSkill, installSkill, connectors, ...roles, saveRole };
 }

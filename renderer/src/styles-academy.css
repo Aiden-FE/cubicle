@@ -298,6 +298,20 @@
 .academy-directory h2 { margin: 0; font-size: 16px; }
 .academy-directory li p { margin: 4px 0 0; color: var(--ink-soft); font-size: 13px; }
 
+.academy-mcp-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0 8px; }
+.academy-mcp-actions input { flex: 1 1 12rem; }
+.academy-mcp .academy-limit { margin-bottom: 12px; }
+.academy-mcp-fields { display: grid; min-width: 0; padding: 0; border: 0; margin: 0; gap: 12px; }
+.academy-mcp-fields[hidden] { display: none; }
+.academy-mcp-endpoint { display: grid; gap: 4px; overflow-wrap: anywhere; }
+.academy-mcp-endpoint code { padding: 8px; border-radius: 6px; background: var(--paper); }
+.academy-mcp-endpoint small, .academy-mcp-binding small, .academy-mcp-tools small { display: block; color: var(--ink-soft); }
+.academy-mcp-preview { display: grid; min-width: 0; gap: 8px; padding: 12px; border: 1px solid var(--line); border-radius: var(--radius-md); }
+.academy-mcp-binding { display: flex; gap: 8px; justify-content: space-between; align-items: center; padding: 6px 0; overflow-wrap: anywhere; }
+.academy-mcp-tools { list-style: none; margin: 0; padding: 0; max-height: 180px; overflow: auto; }
+.academy-mcp-tools li { padding: 6px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.academy-modal-body .academy-check-row { display: flex; gap: 8px; align-items: center; }
+
 @media (max-width: 800px) {
   .academy-header { gap: 8px 16px; padding: 14px 16px 0; }
   .academy-nav { order: 3; flex-basis: 100%; }

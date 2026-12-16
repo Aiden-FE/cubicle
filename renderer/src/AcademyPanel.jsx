@@ -3,13 +3,14 @@ import { AcademyModal, errorText, resourceVersionId } from "./AcademyModal.jsx";
 import { useDialog } from "./useDialog.js";
 import { AcademyBrowser, ResourceDetail } from "./AcademyBrowser.jsx";
 import { SkillImport } from "./SkillImport.jsx";
+import { AcademyMcp } from "./AcademyMcp.jsx";
 import "./styles-academy.css";
 
 /**
  * @typedef {"skill" | "mcp" | "plugin" | "role"} ResourceKind
  * @typedef {{ kind: ResourceKind, id: string, version: string, sha256: string }} ResourceRef
  * @typedef {{ kind: "cli" | "runtime" | "credential" | "service" | "host", name: string, detail?: string }} ResourceRequirement
- * @typedef {ResourceRef & { key: string, name: string, description: string, url: string, origin?: "github" | "local",
+ * @typedef {ResourceRef & { key: string, name: string, description: string, url: string, origin?: "github" | "local" | "manual",
  *   pi?: string, requirements?: ResourceRequirement[], categories?: string[], compatible: boolean, incompatibility: string | null, installed?: boolean }} ResourceEntry
  * @typedef {{ key: string, name: string, tagline: string, persona: string,
  *   tools: string[], resources: ResourceRef[], role?: ResourceRef }} AcademyRole
@@ -18,13 +19,15 @@ import "./styles-academy.css";
  *   installed: ResourceEntry[], resources: ResourceEntry[] }} Snapshot
  * @typedef {ResourceRef & { ok: boolean, echo: string, snapshot: Snapshot }} InstallResult
  * @typedef {{ role: AcademyRole }} RoleSaveResult
- * @typedef {"catalog" | "installed" | "roles"} AcademyView
+ * @typedef {"catalog" | "installed" | "roles" | "mcp"} AcademyView
+ * @typedef {{id: number, name: string}} AcademyCompany
  * @typedef {{ kind: "install" | "activate", entry: ResourceEntry } | { kind: "edit", role: AcademyRole | null, assign?: ResourceEntry }} ModalState
  */
 
 const VIEWS = /** @type {const} */ ([
   { id: "catalog", label: "官方目录" },
   { id: "installed", label: "已安装" },
+  { id: "mcp", label: "MCP" },
   { id: "roles", label: "角色" },
 ]);
 
@@ -32,8 +35,8 @@ function requestCatalog() {
   return /** @type {Promise<Snapshot>} */ (window.cubicle.invoke("academy.refresh", undefined, { timeoutMs: 45_000 }));
 }
 
-/** @param {{ onClose: () => void }} props */
-export function AcademyPanel({ onClose }) {
+/** @param {{ onClose: () => void, company?: AcademyCompany }} props */
+export function AcademyPanel({ onClose, company }) {
   const dialogRef = useDialog(onClose);
   const [snapshot, setSnapshot] = useState(/** @type {Snapshot | null} */ (null));
   const [roster, setRoster] = useState(/** @type {RosterRole[]} */ ([]));
@@ -97,7 +100,8 @@ export function AcademyPanel({ onClose }) {
   }]));
   for (const role of snapshot?.roles ?? []) rolesByKey.set(role.key, role);
   const roles = [...rolesByKey.values()];
-  const counts = { installed: snapshot?.installed.length, roles: roles.length };
+  const connectors = snapshot?.installed.filter(({ kind }) => kind === "mcp") ?? [];
+  const counts = { installed: snapshot?.installed.length, roles: roles.length, mcp: connectors.length };
 
   /** @param {ModalState} next */
   function openModal(next) {
@@ -143,7 +147,7 @@ export function AcademyPanel({ onClose }) {
           {view === "roles" ? (
             <button type="button" className="academy-button primary" data-testid="academy-add-roles" disabled={!snapshot}
               onClick={() => openModal({ kind: "edit", role: null })}>新建角色</button>
-          ) : (
+          ) : view !== "mcp" && (
             <button type="button" className="academy-button primary" data-testid="academy-import" disabled={!snapshot}
               onClick={() => { setNotice(""); setImporting(true); }}>＋ 导入技能</button>
           )}
@@ -184,7 +188,11 @@ export function AcademyPanel({ onClose }) {
         </section>
       )}
 
-      {snapshot && view !== "roles" && (
+      {snapshot && view === "mcp" && (
+        <AcademyMcp key={company?.id} entries={connectors} company={company}
+          onSaved={setSnapshot} onBrowse={() => setView("catalog")} />
+      )}
+      {snapshot && view !== "roles" && view !== "mcp" && (
         <AcademyBrowser key={view} installed={view === "installed"}
           entries={view === "installed" ? snapshot.installed : snapshot.resources}
           refreshing={refreshing} source={snapshot.source} onRefresh={refresh}

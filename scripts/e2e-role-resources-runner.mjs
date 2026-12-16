@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
+import http from "node:http";
 import path from "node:path";
 import { click, evalIn, setSelect, typeInto, waitFor } from "./e2e-harness.mjs";
 
@@ -97,10 +98,58 @@ export async function runE2E(ctx) {
     const combined = await evalIn(contents, `document.querySelector('${byId("academy-role-summary-mcp")}').textContent.includes('fixture-mcp-001')
       && document.querySelector('${skill}').textContent.includes('12 项')`);
     add("Assigning from resource details preserves the role’s skills", combined);
+    await press(`${byId("academy-edit-dialog")} .academy-close`);
+    await open("academy-view-mcp");
+    await verifyConnectorFlow(contents);
+    add("A JSON connector uses the current company’s encrypted credential in Electron", true);
   } catch (error) {
     add("Role resource picker", false, error instanceof Error ? error.stack : JSON.stringify(error));
   }
   const ok = checks.length > 0 && checks.every((item) => item.ok);
   await writeFile(path.join(ctx.outDir, "role-resources.json"), JSON.stringify({ ok, checks }, null, 2));
   return ok ? 0 : 1;
+}
+
+/** @param {import("electron").WebContents} contents */
+async function verifyConnectorFlow(contents) {
+  const secrets = new Set();
+  const server = http.createServer(async (request, response) => {
+    if (request.method !== "POST") { response.writeHead(request.method === "GET" ? 405 : 204).end(); return; }
+    let input = "";
+    for await (const chunk of request) input += chunk;
+    const { id, method } = JSON.parse(input);
+    if (id === undefined) { response.writeHead(202).end(); return; }
+    secrets.add(request.headers.authorization);
+    const result = method === "initialize"
+      ? { protocolVersion: "2025-03-26", capabilities: { tools: {} }, serverInfo: { name: "Fixture", version: "1" } }
+      : { tools: [{ name: "read_fixture", inputSchema: { type: "object" } }] };
+    response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ jsonrpc: "2.0", id, result }));
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", () => resolve(undefined)));
+  /** @param {string} text @param {string} selector */
+  const pressText = (text, selector) => evalIn(contents, `[...document.querySelectorAll(${JSON.stringify(selector)})]
+    .find(el => el.textContent.trim() === ${JSON.stringify(text)})?.click() ?? null`);
+  try {
+    const address = server.address();
+    assert.ok(address && typeof address !== "string");
+    const input = JSON.stringify({ mcpServers: { "electron-fixture": {
+      url: `http://127.0.0.1:${address.port}/mcp`, headers: { Authorization: "electron-credential-fixture" },
+    } } });
+    const editor = '[data-testid="academy-mcp-editor"]';
+    const detail = '[data-testid="academy-mcp-detail"]';
+    await pressText("导入 JSON", ".academy-mcp-actions button");
+    await typeInto(contents, `${editor} textarea[name=json]`, input);
+    await pressText("预览配置", `${editor} button`);
+    assert.ok(await waitFor(() => evalIn(contents, `document.querySelector('${editor} .academy-mcp-preview')?.textContent.includes('凭据引用')`), { timeoutMs: 4000 }));
+    assert.equal(secrets.size, 0);
+    await pressText("确认保存", `${editor} button`);
+    const bound = await waitFor(() => evalIn(contents, `document.querySelector('${detail}')?.textContent.includes('已加密保存')`), { timeoutMs: 4000 });
+    assert.ok(bound, await evalIn(contents, `document.querySelector(':is(${editor}, ${detail}) [role="alert"]')?.textContent ?? 'Credential status missing'`));
+    await pressText("测试连接", `${detail} button`);
+    assert.ok(await waitFor(() => evalIn(contents, `document.querySelector('${detail}')?.textContent.includes('read_fixture')`), { timeoutMs: 12_000 }));
+    assert.deepEqual([...secrets], ["electron-credential-fixture"]);
+  } finally {
+    server.closeAllConnections();
+    server.close();
+  }
 }

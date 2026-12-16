@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { AcademyDialog, KIND_LABELS, resourceVersionId } from "./AcademyModal.jsx";
 import { resourceSummary } from "./academy-summaries.js";
+import { sourceLabel } from "./academy-resource-ref.js";
 
 /**
  * @typedef {import("./AcademyPanel.jsx").ResourceEntry} ResourceEntry
@@ -15,11 +16,6 @@ const REQUIREMENT_LABELS = {
   service: "外部服务",
   host: "宿主能力",
 };
-
-/** @param {ResourceEntry} entry */
-function sourceLabel(entry) {
-  return entry.origin === "github" ? "GitHub" : entry.origin === "local" ? "本地导入" : "官方目录";
-}
 
 /**
  * @param {{ entries: ResourceEntry[], installed: boolean, refreshing: boolean, source: string,

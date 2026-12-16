@@ -60,6 +60,11 @@ export const RENDERER_METHODS = new Set([
   "academy.install",
   "academy.skill.github",
   "academy.skill.install",
+  "academy.mcp.preview",
+  "academy.mcp.save",
+  "academy.mcp.inspect",
+  "academy.mcp.bind",
+  "academy.mcp.test",
 ]);
 
 /** Main-process-only methods (never reachable from a renderer). */

@@ -979,6 +979,37 @@ export function createService({ store, hostInfo, runManager, git, duty, academy,
       return { payload: result, event: { reason: "academy.install" } };
     },
 
+    "academy.mcp.preview"(payload) {
+      return { payload: requireAcademy().connectors.preview(payload) };
+    },
+
+    async "academy.mcp.save"(payload) {
+      const companyId = requirePositiveId(payload, "companyId");
+      requireCompany(companyId);
+      const academy = requireAcademy();
+      const entries = academy.connectors.save(payload);
+      return { payload: { entries, snapshot: await academy.snapshot() }, event: { reason: "academy.install" } };
+    },
+
+    "academy.mcp.inspect"(payload) {
+      const companyId = requirePositiveId(payload, "companyId");
+      requireCompany(companyId);
+      return { payload: requireAcademy().connectors.inspect(/** @type {{ref?: unknown}} */ (payload).ref, companyId) };
+    },
+
+    "academy.mcp.bind"(payload) {
+      const companyId = requirePositiveId(payload, "companyId");
+      requireCompany(companyId);
+      const body = /** @type {{ref?: unknown}} */ (payload);
+      return { payload: requireAcademy().connectors.bind(body.ref, companyId, body) };
+    },
+
+    async "academy.mcp.test"(payload) {
+      const companyId = requirePositiveId(payload, "companyId");
+      requireCompany(companyId);
+      return { payload: { tools: await requireAcademy().connectors.test(/** @type {{ref?: unknown}} */ (payload).ref, companyId) } };
+    },
+
     async "academy.install"(payload) {
       const result = await requireAcademy().install(payload);
       return { payload: result, event: { reason: "academy.install" } };
