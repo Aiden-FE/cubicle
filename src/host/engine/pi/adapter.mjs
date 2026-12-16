@@ -40,6 +40,7 @@ import { employeeToolOverride } from "../employee-tools.mjs";
 import { employeeInstructions } from "../instructions.mjs";
 import { decideToolAccess } from "../policy.mjs";
 import { normalizePiEvent } from "./normalize.mjs";
+import { prepareMcp } from "./mcp-runtime.mjs";
 
 /** The provider key the app's own models.json must declare (BYOK, decision 04). */
 const PROVIDER_KEY = "cubicle";
@@ -62,8 +63,9 @@ Object.defineProperty(globalThis, pluginContextKey, {
  * @param {object} options
  * @param {string} options.dataDir the app data root
  * @param {() => Promise<any>} [options.moduleImporter] pi module loader (tests swap this)
+ * @param {import("./mcp-runtime.mjs").ResolveMcp} [options.resolveMcp]
  */
-export function createPiAdapter({ dataDir, moduleImporter }) {
+export function createPiAdapter({ dataDir, moduleImporter, resolveMcp }) {
   /** @type {Promise<any> | null} */
   let piModule = null;
 
@@ -187,7 +189,7 @@ export function createPiAdapter({ dataDir, moduleImporter }) {
     const settingsManager = pi.SettingsManager?.inMemory({
       defaultTools: ["read", defaultShell, "edit", "write"],
     }, { projectTrusted: false });
-    const academyServers = assembly
+    const academyServers = resolveMcp || assembly?.mcpConnectors ? null : assembly
       ? assembly.mcpServers ?? null
       : readAcademyMcpDocSync(path.join(session.agentDir, "academy-mcp.json"));
     const extensionFactories = [policyExtension(onEvent, session.workspaceDir)];
@@ -213,114 +215,140 @@ export function createPiAdapter({ dataDir, moduleImporter }) {
       rmSync(mcpFile, { force: true });
     }
 
-    const extensionPaths = assembly?.extensionPaths ?? [];
-    const resourceLoader = new pi.DefaultResourceLoader({
-      cwd: session.workspaceDir,
-      agentDir: session.agentDir,
-      settingsManager,
-      appendSystemPrompt: [instructions],
-      noExtensions: true,
-      noSkills: true,
-      noPromptTemplates: true,
-      noThemes: true,
-      additionalSkillPaths: assembly?.skillPaths ?? [skillsDir],
-      additionalExtensionPaths: extensionPaths,
-      extensionFactories,
-    });
-    const scope = Object.freeze({ employeeAgentDir: session.agentDir, employeeSessionsDir: session.sessionsDir });
-    await pluginContext.run(scope, () => resourceLoader.reload());
-    const loadErrors = resourceLoader.getExtensions?.().errors ?? [];
-    if (loadErrors.length > 0) {
-      const detail = loadErrors.map((/** @type {{path:string,error:string}} */ entry) => `${entry.path}: ${entry.error}`).join("\n");
-      throw appError("academy_plugin_load_failed", `无法加载 pi 扩展\n${detail}`);
-    }
-
-    const inheritedTools = Array.isArray(roleManifest.tools) ? /** @type {string[]} */ (roleManifest.tools) : [];
-    // Pi replays tool changes from the transcript when resuming. Its modifiers
-    // apply our selection to that replay, and exclusions prevent old built-ins
-    // from being registered again. MCP keeps its own registration behavior.
-    const toolSelection = override ?? (inheritedTools.length > 0 ? inheritedTools : undefined);
-    const toolOptions = toolSelection === undefined ? {} : {
-      noTools: "builtin",
-      tools: EMPLOYEE_TOOL_CATALOG.map(({ id }) => `${toolSelection.includes(id) ? "+" : "-"}${id}`),
-      excludeTools: EMPLOYEE_TOOL_CATALOG.map(({ id }) => id).filter((id) => !toolSelection.includes(id)),
-    };
-
-    const selectedShells = toolSelection ?? [defaultShell];
-    /** @param {import("@earendil-works/pi-coding-agent").BashSpawnContext} context */
-    const spawnHook = (context) => ({
-      ...context,
-      env: {
-        ...withoutInheritedGitEnvironment(context.env),
-        ...toolEnv,
-      },
-    });
-    const customTools = toolEnv ? [
-      ...(selectedShells.includes("bash") ? [pi.createBashToolDefinition(session.workspaceDir, { spawnHook })] : []),
-      ...(selectedShells.includes("powershell") ? [pi.createPowerShellToolDefinition(session.workspaceDir, { spawnHook })] : []),
-    ] : [];
-
-    const created = await pi.createAgentSession({
-      cwd: session.workspaceDir,
-      agentDir: session.agentDir,
-      modelRuntime,
-      model,
-      sessionManager,
-      settingsManager,
-      resourceLoader,
-      customTools,
-      ...toolOptions,
-      ...(resolved.reasoningEffort ? { thinkingLevel: /** @type {any} */ (resolved.reasoningEffort) } : {}),
-    });
-    const agentSession = created.session;
-    /** @type {string[]} */
-    const startupErrors = [];
-    let binding = true;
+    /** @type {ReturnType<typeof appError> | null} */
+    let lostRequired = null;
+    /** @type {(() => void) | undefined} */
+    let stopPrompt;
+    const mcp = await prepareMcp({ connectors: assembly?.mcpConnectors ?? [], cwd: session.workspaceDir,
+      companyId: employee.companyId, resolve: resolveMcp, onDisconnect(name, required) {
+        const message = `${name} 已断开。${required ? "请修复连接后继续执行。" : "其余能力仍可使用。"}`;
+        const code = required ? "academy_mcp_required_unavailable" : "academy_mcp_optional_unavailable";
+        onEvent({ type: "error", code, message });
+        if (required) {
+          lostRequired = appError(code, message);
+          stopPrompt?.();
+        }
+      } });
     try {
-      await agentSession.bindExtensions?.({
-        mode: "rpc",
-        onError(/** @type {{ extensionPath: string, error: string }} */ failure) {
-          const message = `${failure.extensionPath}: ${failure.error}`;
-          if (binding) startupErrors.push(message);
-          else onEvent({ type: "error", code: "academy_plugin_error", message });
+      const extensionPaths = assembly?.extensionPaths ?? [];
+      const resourceLoader = new pi.DefaultResourceLoader({
+        cwd: session.workspaceDir,
+        agentDir: session.agentDir,
+        settingsManager,
+        appendSystemPrompt: [instructions, ...mcp.warnings],
+        noExtensions: true,
+        noSkills: true,
+        noPromptTemplates: true,
+        noThemes: true,
+        additionalSkillPaths: assembly?.skillPaths ?? [skillsDir],
+        additionalExtensionPaths: extensionPaths,
+        extensionFactories,
+      });
+      const scope = Object.freeze({ employeeAgentDir: session.agentDir, employeeSessionsDir: session.sessionsDir });
+      await pluginContext.run(scope, () => resourceLoader.reload());
+      const loadErrors = resourceLoader.getExtensions?.().errors ?? [];
+      if (loadErrors.length > 0) {
+        const detail = loadErrors.map((/** @type {{path:string,error:string}} */ entry) => `${entry.path}: ${entry.error}`).join("\n");
+        throw appError("academy_plugin_load_failed", `无法加载 pi 扩展\n${detail}`);
+      }
+
+      const inheritedTools = Array.isArray(roleManifest.tools) ? /** @type {string[]} */ (roleManifest.tools) : [];
+      // Pi replays tool changes from the transcript when resuming. Its modifiers
+      // apply our selection to that replay, and exclusions prevent old built-ins
+      // from being registered again. MCP keeps its own registration behavior.
+      const toolSelection = override ?? (inheritedTools.length > 0 ? inheritedTools : undefined);
+      const toolOptions = toolSelection === undefined ? {} : {
+        noTools: "builtin",
+        tools: EMPLOYEE_TOOL_CATALOG.map(({ id }) => `${toolSelection.includes(id) ? "+" : "-"}${id}`),
+        excludeTools: EMPLOYEE_TOOL_CATALOG.map(({ id }) => id).filter((id) => !toolSelection.includes(id)),
+      };
+
+      const selectedShells = toolSelection ?? [defaultShell];
+      /** @param {import("@earendil-works/pi-coding-agent").BashSpawnContext} context */
+      const spawnHook = (context) => ({
+        ...context,
+        env: {
+          ...withoutInheritedGitEnvironment(context.env),
+          ...toolEnv,
         },
       });
-      if (startupErrors.length > 0) {
-        throw appError("academy_plugin_load_failed", startupErrors.join("\n"));
-      }
-    } catch (error) {
+      const customTools = toolEnv ? [
+        ...(selectedShells.includes("bash") ? [pi.createBashToolDefinition(session.workspaceDir, { spawnHook })] : []),
+        ...(selectedShells.includes("powershell") ? [pi.createPowerShellToolDefinition(session.workspaceDir, { spawnHook })] : []),
+      ] : [];
+
+      const created = await pi.createAgentSession({
+        cwd: session.workspaceDir,
+        agentDir: session.agentDir,
+        modelRuntime,
+        model,
+        sessionManager,
+        settingsManager,
+        resourceLoader,
+        customTools: [...customTools, ...mcp.tools],
+        ...toolOptions,
+        ...(resolved.reasoningEffort ? { thinkingLevel: /** @type {any} */ (resolved.reasoningEffort) } : {}),
+      });
+      const agentSession = created.session;
+      /** @type {string[]} */
+      const startupErrors = [];
+      let binding = true;
       try {
-        await agentSession.extensionRunner?.emit({ type: "session_shutdown", reason: "quit" });
-      } finally {
-        agentSession.dispose();
-      }
-      throw error;
-    } finally {
-      binding = false;
-    }
-
-    agentSession.subscribe((/** @type {unknown} */ rawEvent) => {
-      for (const event of normalizePiEvent(rawEvent)) onEvent(event);
-    });
-
-    return {
-      async prompt(text) {
-        await agentSession.prompt(text);
-      },
-      async abort() {
-        await agentSession.abort();
-      },
-      async retire() {
+        await agentSession.bindExtensions?.({
+          mode: "rpc",
+          onError(/** @type {{ extensionPath: string, error: string }} */ failure) {
+            const message = `${failure.extensionPath}: ${failure.error}`;
+            if (binding) startupErrors.push(message);
+            else onEvent({ type: "error", code: "academy_plugin_error", message });
+          },
+        });
+        if (startupErrors.length > 0) {
+          throw appError("academy_plugin_load_failed", startupErrors.join("\n"));
+        }
+      } catch (error) {
         try {
           await agentSession.extensionRunner?.emit({ type: "session_shutdown", reason: "quit" });
         } finally {
           agentSession.dispose();
         }
-      },
-      sessionFile() {
-        return agentSession.sessionFile ?? sessionManager.getSessionFile() ?? null;
-      },
-    };
+        throw error;
+      } finally {
+        binding = false;
+      }
+
+      agentSession.subscribe((/** @type {unknown} */ rawEvent) => {
+        for (const event of normalizePiEvent(rawEvent)) onEvent(lostRequired && event.type === "agent_end"
+          ? { ...event, status: "failed" } : event);
+      });
+      for (const message of mcp.warnings) onEvent({ type: "error", code: "academy_mcp_optional_unavailable", message });
+
+      return {
+        async prompt(text) {
+          if (lostRequired) throw lostRequired;
+          stopPrompt = () => { void Promise.resolve(agentSession.abort()).catch(() => {}); };
+          try { await agentSession.prompt(text); }
+          finally { stopPrompt = undefined; }
+          if (lostRequired) throw lostRequired;
+        },
+        async abort() {
+          await agentSession.abort();
+        },
+        async retire() {
+          try {
+            await agentSession.extensionRunner?.emit({ type: "session_shutdown", reason: "quit" });
+          } finally {
+            agentSession.dispose();
+            await mcp.close();
+          }
+        },
+        sessionFile() {
+          return agentSession.sessionFile ?? sessionManager.getSessionFile() ?? null;
+        },
+      };
+    } catch (error) {
+      await mcp.close();
+      throw error;
+    }
   }
 
   return {

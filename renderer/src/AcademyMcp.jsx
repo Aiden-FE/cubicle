@@ -15,8 +15,11 @@ import { resourceVersionId, sourceLabel } from "./academy-resource-ref.js";
  *   credentialNames: string[], localSecrets: string[]}} PreviewItem */
 /** @typedef {{items: PreviewItem[], canEncrypt: boolean}} Preview */
 
-/** @param {{entries: ResourceEntry[], company?: AcademyCompany, onSaved: (snapshot: Snapshot) => void, onBrowse: () => void}} props */
-export function AcademyMcp({ entries, company, onSaved, onBrowse }) {
+/** @typedef {import("./AcademyPanel.jsx").AcademyRole} AcademyRole */
+/** @param {{entries: ResourceEntry[], company?: AcademyCompany, roles: AcademyRole[],
+ *   onAssign: (entry: ResourceEntry, role: AcademyRole | null) => void,
+ *   onSaved: (snapshot: Snapshot) => void, onBrowse: () => void}} props */
+export function AcademyMcp({ entries, company, roles, onAssign, onSaved, onBrowse }) {
   const [editing, setEditing] = useState(/** @type {{mode: "form" | "json", base?: McpDetails} | null} */ (null));
   const [selected, setSelected] = useState(/** @type {ResourceEntry | null} */ (null));
   const [query, setQuery] = useState("");
@@ -40,7 +43,8 @@ export function AcademyMcp({ entries, company, onSaved, onBrowse }) {
         <p>{entries.length ? "没有匹配的连接器。" : "可添加自己的 MCP 连接器，或从官方目录安装。"}</p>
         {!entries.length && <button type="button" className="academy-button" onClick={onBrowse}>浏览官方目录</button>}
       </div>}
-      {selected && company && <McpDetail entry={selected} company={company} onClose={() => setSelected(null)}
+      {selected && company && <McpDetail entry={selected} company={company} roles={roles} onClose={() => setSelected(null)}
+        onAssign={(role) => { setSelected(null); onAssign(selected, role); }}
         onEdit={(base) => { setSelected(null); setEditing({ mode: "form", base }); }} />}
       {editing && company && <McpEditor {...editing} company={company} onClose={() => setEditing(null)}
         onSaved={(snapshot, saved) => { onSaved(snapshot); setEditing(null); if (saved.length === 1) setSelected(saved[0]); }} />}
@@ -152,12 +156,14 @@ function McpEditor({ mode, base, company, onClose, onSaved }) {
   </AcademyDialog>;
 }
 
-/** @param {{entry: ResourceEntry, company: AcademyCompany, onClose: () => void, onEdit: (base: McpDetails) => void}} props */
-function McpDetail({ entry, company, onClose, onEdit }) {
+/** @param {{entry: ResourceEntry, company: AcademyCompany, roles: AcademyRole[], onAssign: (role: AcademyRole | null) => void,
+ *   onClose: () => void, onEdit: (base: McpDetails) => void}} props */
+function McpDetail({ entry, company, roles, onAssign, onClose, onEdit }) {
   const [detail, setDetail] = useState(/** @type {McpDetails | null} */ (null));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [roleKey, setRoleKey] = useState("");
   const [binding, setBinding] = useState(/** @type {Binding | null} */ (null));
   const [mode, setMode] = useState(/** @type {"env" | "local" | "clear"} */ ("env"));
   const body = { ref: entry, companyId: company.id };
@@ -215,6 +221,16 @@ function McpDetail({ entry, company, onClose, onEdit }) {
             {detail.tools.map((tool) => <li key={tool.name}><strong>{tool.name}</strong>{tool.description && <small>{tool.description}</small>}</li>)}
           </ul>
         </section>}
+        <div className="academy-mcp-actions">
+          <select className="academy-input" aria-label="分配连接器的角色" value={roleKey}
+            onChange={(event) => setRoleKey(event.target.value)}>
+            <option value="">新建角色</option>
+            {roles.map((role) => <option key={role.key} value={role.key}>{role.name}{role.resources.some((ref) =>
+              resourceVersionId(ref) === resourceVersionId(entry)) ? "（已分配）" : ""}</option>)}
+          </select>
+          <button type="button" className="academy-button" disabled={busy}
+            onClick={() => onAssign(roles.find(({ key }) => key === roleKey) ?? null)}>分配给角色</button>
+        </div>
       </>}
       {notice && <p role="status" className="academy-banner success">{notice}</p>}
       {error && <p role="alert" className="academy-banner">{error}</p>}

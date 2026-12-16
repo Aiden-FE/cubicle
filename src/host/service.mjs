@@ -103,9 +103,9 @@ function requirePositiveId(payload, field) {
  * }} deps
  */
 export function createService({ store, hostInfo, runManager, git, duty, academy, taskWorktrees }) {
-  /** @param {import("./store.mjs").RoleRow} role @param {import("./employee-config.mjs").EmployeeCapabilities} [current] */
-  async function employeeCatalog(role, current) {
-    if (academy) return academy.employeeCatalog(role, current);
+  /** @param {import("./store.mjs").RoleRow} role @param {import("./employee-config.mjs").EmployeeCapabilities} [current] @param {number} [companyId] */
+  async function employeeCatalog(role, current, companyId) {
+    if (academy) return academy.employeeCatalog(role, current, companyId);
     return { skills: [], mcpServers: [], systemPrompt: role.manifest.persona, tools: role.manifest.tools };
   }
 
@@ -393,11 +393,11 @@ export function createService({ store, hostInfo, runManager, git, duty, academy,
         const employee = store.employeeById(requirePositiveId(payload, "employeeId"));
         if (!employee) throw appError("unknown_employee", "找不到该员工");
         if (!employee.role) throw appError("unknown_role", "找不到该员工的角色");
-        return { payload: await employeeCatalog(employee.role, employee.roleSnapshot.capabilities) };
+        return { payload: await employeeCatalog(employee.role, employee.roleSnapshot.capabilities, employee.companyId) };
       }
       const role = store.listRoles().find((entry) => entry.id === requirePositiveId(payload, "roleId"));
       if (!role) throw appError("unknown_role", "找不到该招聘角色");
-      return { payload: await employeeCatalog(role) };
+      return { payload: await employeeCatalog(role, undefined, store.officeSnapshot().activeCompanyId) };
     },
 
     "employee.hire"(payload) {

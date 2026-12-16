@@ -42,7 +42,8 @@ const HISTORY_CAP = 400;
  * @typedef {import("../store.mjs").RunRow} RunRow
  *
  * @typedef {{ prompt(text: string): Promise<void>, abort(): Promise<void>, retire?(): void | Promise<void>, sessionFile(): string | null }} LiveSession
- * @typedef {{ fingerprint: string, rolePersona?: string, skillPaths?: string[], extensionPaths?: string[], mcpServers?: import("../academy/neo-mcp.mjs").McpServers }} AcademyAssembly
+ * @typedef {{ fingerprint: string, rolePersona?: string, skillPaths?: string[], extensionPaths?: string[], mcpServers?: import("../academy/neo-mcp.mjs").McpServers,
+ *   mcpConnectors?: import("../academy/mcp-grants.mjs").PinnedConnector[] }} AcademyAssembly
  * @typedef {{ employee: unknown, session: EmployeeSessionRow, instructions: string, assembly?: AcademyAssembly | null, gitIdentity?: import('../git/runtime.mjs').GitIdentity, toolEnv?: NodeJS.ProcessEnv, onEvent: (event: NormalizedEvent) => void }} AdapterInput
  *
  * @typedef {object} ActiveRun
@@ -472,6 +473,8 @@ export function createRunManager({
     };
     const worktree = runRef.run.taskId === null ? null : store.taskById(runRef.run.taskId)?.worktree;
     const taskId = runRef.run.taskId;
+    /** @type {LiveSession | null} */
+    let openedMcp = null;
     try {
       if (worktree && taskId !== null) {
         if (!taskWorktrees) throw appError("worktree_unavailable", "工单工作区运行时尚未配置。");
@@ -503,7 +506,7 @@ export function createRunManager({
       const fingerprint = JSON.stringify([adapterFingerprint, assembly?.fingerprint ?? null, instructions, tools ?? null, gitIdentity ?? null]);
       if (runRef.finished || runRef.aborted) return;
       let handle = liveSessions.get(session.id) ?? null;
-      if (handle && (sessionFingerprints.get(session.id) ?? null) !== fingerprint) {
+      if (handle && ((sessionFingerprints.get(session.id) ?? null) !== fingerprint || assembly?.mcpConnectors?.length)) {
         runRef.live = null;
         await retireSession(session.id);
         handle = null;
@@ -539,11 +542,16 @@ export function createRunManager({
         } finally {
           runRef.opening = null;
         }
+        if (runRef.finished || runRef.aborted || runRef.paused) {
+          await handle.retire?.();
+          return;
+        }
         liveSessions.set(session.id, handle);
         lastEngineSession.set(engineKey, session.id);
         sessionFingerprints.set(session.id, fingerprint);
       }
       runRef.live = handle;
+      if (assembly?.mcpConnectors?.length) openedMcp = handle;
       savePointerOnce();
       if (runRef.finished) return;
       if (runRef.aborted) {
@@ -591,6 +599,8 @@ export function createRunManager({
       const message = err instanceof Error ? err.message : String(err);
       pushEvent(runRef, { type: "error", code, message });
       endRunSynthetically(runRef, "failed");
+    } finally {
+      if (openedMcp && liveSessions.get(session.id) === openedMcp) await retireSession(session.id);
     }
   }
 

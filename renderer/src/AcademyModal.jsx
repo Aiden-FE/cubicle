@@ -2,6 +2,7 @@ import React, { useRef, useState } from "react";
 import { RoleResources } from "./RoleResources.jsx";
 import { AcademyDialog } from "./AcademyDialog.jsx";
 import { KIND_LABELS, resourceGroupId, resourceRef } from "./academy-resource-ref.js";
+import { RoleMcpGrants } from "./RoleMcpGrants.jsx";
 
 export { AcademyDialog } from "./AcademyDialog.jsx";
 export { KIND_LABELS, resourceVersionId } from "./academy-resource-ref.js";
@@ -28,14 +29,15 @@ function fieldText(form, field) {
 }
 
 /**
- * @param {{ state: ModalState, roles: AcademyRole[], installed: ResourceEntry[], onClose: () => void,
+ * @param {{ state: ModalState, roles: AcademyRole[], installed: ResourceEntry[], company?: import("./AcademyPanel.jsx").AcademyCompany, onClose: () => void,
  *   onInstall: (result: InstallResult) => void, onRoleSave: (role: AcademyRole) => void }} props
  */
-export function AcademyModal({ state, roles, installed, onClose, onInstall, onRoleSave }) {
+export function AcademyModal({ state, roles, installed, company, onClose, onInstall, onRoleSave }) {
   const submitting = useRef(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const existingRole = state.kind === "edit" ? state.role : null;
+  const [mcpGrants, setMcpGrants] = useState(existingRole?.mcpGrants ?? {});
   const [assigned, setAssigned] = useState(() => {
     const initial = new Map(existingRole?.resources.map((resource) => [resourceGroupId(resource), resource]));
     if (state.kind === "edit" && state.assign) initial.set(resourceGroupId(state.assign), state.assign);
@@ -71,6 +73,8 @@ export function AcademyModal({ state, roles, installed, onClose, onInstall, onRo
         description: String(form.get("description") ?? ""),
         persona: String(form.get("persona") ?? ""),
         resources: [...assigned.values()].map(resourceRef),
+        mcpGrants: Object.fromEntries([...assigned.values()].filter(({ kind, id }) => kind === "mcp" && Object.hasOwn(mcpGrants, id))
+          .map(({ id }) => [id, mcpGrants[id]])),
         ...(existingRole ? { tools: existingRole.tools } : {}),
         ...(existingRole?.role ? { role: resourceRef(existingRole.role) } : {}),
       };
@@ -132,6 +136,9 @@ export function AcademyModal({ state, roles, installed, onClose, onInstall, onRo
                       defaultValue={existingRole?.persona ?? ""} />
                   </label>
                   <RoleResources installed={installed} assigned={assigned} onChange={setAssigned} disabled={busy} />
+                  <RoleMcpGrants refs={[...assigned.values()].filter(({ kind }) => kind === "mcp")} installed={installed}
+                    company={company} grants={mcpGrants} disabled={busy}
+                    onChange={(id, grant) => setMcpGrants((previous) => ({ ...previous, [id]: grant }))} />
                   <p className="academy-limit">角色资源版本会在招聘时固定。已招聘员工可通过员工设置更新。</p>
                 </>
               )}

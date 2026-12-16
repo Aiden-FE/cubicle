@@ -12,8 +12,9 @@ import "./styles-academy.css";
  * @typedef {{ kind: "cli" | "runtime" | "credential" | "service" | "host", name: string, detail?: string }} ResourceRequirement
  * @typedef {ResourceRef & { key: string, name: string, description: string, url: string, origin?: "github" | "local" | "manual",
  *   pi?: string, requirements?: ResourceRequirement[], categories?: string[], compatible: boolean, incompatibility: string | null, installed?: boolean }} ResourceEntry
+ * @typedef {{tools: string[], required: boolean}} McpGrant
  * @typedef {{ key: string, name: string, tagline: string, persona: string,
- *   tools: string[], resources: ResourceRef[], role?: ResourceRef }} AcademyRole
+ *   tools: string[], resources: ResourceRef[], role?: ResourceRef, mcpGrants?: Record<string, McpGrant> }} AcademyRole
  * @typedef {{ key: string, name: string, tagline: string, manifest?: { persona?: string, tools?: string[] } }} RosterRole
  * @typedef {{ source: string, roles: AcademyRole[], catalogError: string | null,
  *   installed: ResourceEntry[], resources: ResourceEntry[] }} Snapshot
@@ -189,7 +190,8 @@ export function AcademyPanel({ onClose, company }) {
       )}
 
       {snapshot && view === "mcp" && (
-        <AcademyMcp key={company?.id} entries={connectors} company={company}
+        <AcademyMcp key={company?.id} entries={connectors} company={company} roles={roles}
+          onAssign={(assign, role) => openModal({ kind: "edit", role, assign })}
           onSaved={setSnapshot} onBrowse={() => setView("catalog")} />
       )}
       {snapshot && view !== "roles" && view !== "mcp" && (
@@ -202,7 +204,7 @@ export function AcademyPanel({ onClose, company }) {
         installed={!!snapshot?.installed.some((entry) => resourceVersionId(entry) === resourceVersionId(detail))}
         onClose={() => setDetail(null)} onAction={openModal} />}
       {importing && <SkillImport onClose={() => setImporting(false)} onInstall={completeInstall} />}
-      {modal && snapshot && <AcademyModal state={modal} roles={roles} installed={snapshot.installed}
+      {modal && snapshot && <AcademyModal state={modal} roles={roles} installed={snapshot.installed} company={company}
         onClose={() => setModal(null)} onInstall={completeInstall} onRoleSave={completeRole} />}
     </aside>
   );

@@ -16,9 +16,9 @@ export { ACADEMY_CATALOG_URL };
 /** @param {{dataDir: string, store?: {syncRoleProjection(projections: RoleProjections): unknown}, piVersion?: string, fetch?: typeof globalThis.fetch, mcpKey?: Buffer | (() => Buffer | undefined), mcpEnv?: NodeJS.ProcessEnv}} options */
 export function createAcademy({ dataDir, store, piVersion = "1.8.0", fetch: fetcher = globalThis.fetch, mcpKey, mcpEnv }) {
   const local = createLocalAcademy(dataDir);
-  const roles = createAcademyRoles(local, piVersion);
   const importer = createSkillImporter(local, fetcher);
   const connectors = createMcpConnectors(local, { key: mcpKey, env: mcpEnv });
+  const roles = createAcademyRoles(local, piVersion, connectors);
   /** @type {CatalogEntry[]} */
   let catalog = [];
   /** @type {string | null} */

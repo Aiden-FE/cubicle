@@ -295,6 +295,65 @@ test("real pi delivers an assigned MCP stdio tool's result to the model", async 
   }
 });
 
+test("explicit role grants limit MCP calls and optional outages do not stop the model", async () => {
+  const { dir, dispose } = withDir("mcp-role-grants");
+  const model = await toolModel("mcp__fixture__echo", { value: "role grant" });
+  const ref = { kind: /** @type {const} */ ("mcp"), id: "fixture", version: "1.0.0", sha256: "a".repeat(64) };
+  let offline = false;
+  const adapter = createPiAdapter({ dataDir: dir, resolveMcp: () => ({
+    transport: "stdio", command: offline ? path.join(dir, "missing-executable") : process.execPath,
+    args: [fileURLToPath(new URL("./fixtures/pi-acceptance-mcp.mjs", import.meta.url))],
+    env: { ACADEMY_FIXTURE_TOKEN: "pi-mcp-fixture-secret" },
+  }) });
+  /** @type {import("../src/host/engine/events.mjs").NormalizedEvent[]} */
+  const events = [];
+  /** @param {number} id @param {{tools: string[], required: boolean} | null} grant */
+  const open = (id, grant) => adapter.open({
+    employee: { ...acceptanceEmployee, id, companyId: 1 }, session: sessionRow(dir, id),
+    assembly: { fingerprint: "fixture-grants", mcpConnectors: [{ ref, name: "Fixture", grant }] },
+    onEvent: (event) => events.push(event),
+  });
+  try {
+    seedModels(dir, model.baseUrl);
+    const assigned = await open(1, { tools: ["echo"], required: true });
+    try {
+      await assigned.prompt("Use the assigned tool.");
+      assert.ok(modelToolNames(model).includes("mcp__fixture__echo"));
+      assert.ok(!modelToolNames(model).includes("mcp__fixture__new_tool"));
+      assert.match(model.requests.find(({ hasToolResult }) => hasToolResult)?.raw ?? "", /MCP stdio echo: role grant/);
+    } finally { await assigned.retire(); }
+    model.requests.length = 0;
+    const other = await open(2, { tools: ["new_tool"], required: false });
+    try {
+      await other.prompt("Use the assigned tool.");
+      assert.ok(modelToolNames(model).includes("mcp__fixture__new_tool"));
+      assert.ok(!modelToolNames(model).includes("mcp__fixture__echo"));
+      assert.ok(model.requests.every(({ raw }) => !raw.includes("MCP stdio echo: role grant")));
+    } finally { await other.retire(); }
+    offline = true;
+    await assert.rejects(open(3, { tools: ["echo"], required: true }), { code: "academy_mcp_required_unavailable" });
+    model.requests.length = 0;
+    const optional = await open(4, { tools: ["echo"], required: false });
+    try {
+      await optional.prompt("Can you work without the service?");
+      assert.match(model.requests[0].raw, /Fixture.*不可用/s);
+      assert.ok(events.some((event) => event.type === "error" && event.code === "academy_mcp_optional_unavailable"));
+    } finally { await optional.retire(); }
+    offline = false;
+    const recovered = await open(4, { tools: ["echo"], required: false });
+    await recovered.retire();
+    const legacy = await open(5, null);
+    try {
+      model.requests.length = 0;
+      await legacy.prompt("Which tools are available?");
+      assert.ok(!modelToolNames(model).some((name) => name.startsWith("mcp__fixture")));
+    } finally { await legacy.retire(); }
+  } finally {
+    await model.close();
+    dispose();
+  }
+});
+
 test("real pi rejects malformed plugins and startup failures before asking the model", async () => {
   const { dir, dispose } = withDir("broken-plugin");
   const model = await toolModel("unused", {});

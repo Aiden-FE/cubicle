@@ -2,7 +2,7 @@ import React, { useEffect, useId, useState } from "react";
 
 const MAX_PROMPT_LENGTH = 32000;
 
-/** @typedef {{name: string, label?: string, source?: string, selected: boolean, unavailable?: boolean, requiresConfirmation?: boolean}} Resource */
+/** @typedef {{name: string, label?: string, source?: string, selected: boolean, unavailable?: boolean, requiresConfirmation?: boolean, setup?: string}} Resource */
 /** @typedef {{skills: string[], mcpServers: string[]}} Selection */
 /** @typedef {{skills: Resource[], mcpServers: Resource[], systemPrompt: string, tools?: string[]}} Catalog */
 
@@ -195,6 +195,8 @@ export function PersonnelCapabilities({ draft, prefix, disabled, fallback }) {
       {draft.hasUnavailableSelection ? (
         <p className="personnel-notice" role="status">保存能力变更前，请取消勾选已不可用的条目。</p>
       ) : null}
+      {draft.catalog?.mcpServers.some((entry) => entry.setup && draft.selected?.mcpServers.includes(entry.name)) &&
+        <p className="personnel-notice" role="status">已选 MCP 有待补齐的授权或凭据，可在学院配置或取消选用。</p>}
       {draft.duplicateSkill ? (
         <p className="personnel-notice" role="status">技能「{draft.duplicateSkill}」有多个来源，请保留其中一个。</p>
       ) : null}
@@ -228,7 +230,7 @@ function ResourceList({ title, testId, entries, fallback, selected, disabled, on
                 <input type="checkbox" checked={checked} disabled={disabled || (entry.unavailable && !checked)} onChange={(event) => onToggle(entry.name, event.target.checked)} />
                 <span>
                   <span className="personnel-resource-name">{entry.label ?? entry.name}</span>
-                  {entry.source || entry.unavailable || entry.requiresConfirmation ? <small>{[entry.source, entry.unavailable ? "不可用" : entry.requiresConfirmation ? "外部来源" : null].filter(Boolean).join(" · ")}</small> : null}
+                  <small>{[entry.source, entry.unavailable ? "不可用" : entry.setup, entry.requiresConfirmation ? "外部来源" : null].filter(Boolean).join(" · ")}</small>
                 </span>
               </label>
             );

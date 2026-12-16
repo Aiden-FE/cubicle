@@ -148,6 +148,19 @@ async function verifyConnectorFlow(contents) {
     await pressText("测试连接", `${detail} button`);
     assert.ok(await waitFor(() => evalIn(contents, `document.querySelector('${detail}')?.textContent.includes('read_fixture')`), { timeoutMs: 12_000 }));
     assert.deepEqual([...secrets], ["electron-credential-fixture"]);
+    await setSelect(contents, `${detail} select[aria-label="分配连接器的角色"]`, "picker-fixture");
+    await pressText("分配给角色", `${detail} button`);
+    const role = '[data-testid="academy-edit-dialog"]';
+    const grant = '[data-testid="academy-mcp-grant"]';
+    await pressText("配置授权", `${role} button`);
+    assert.ok(await waitFor(() => evalIn(contents, `document.querySelector('${grant} .academy-mcp-grant-tools')?.textContent.includes('read_fixture')`), { timeoutMs: 4000 }));
+    await pressText("全选结果", `${grant} button`);
+    await pressText("应用授权", `${grant} button`);
+    await click(contents, '[data-testid="academy-role-save"]');
+    assert.ok(await waitFor(() => evalIn(contents, `document.querySelector('[data-testid="academy-echo"]')?.textContent.includes('已保存角色')`), { timeoutMs: 4000 }));
+    const saved = await evalIn(contents, `window.cubicle.invoke('academy.snapshot').then(({roles}) =>
+      roles.find(({key}) => key === 'picker-fixture').mcpGrants['electron-fixture'])`);
+    assert.deepEqual(saved, { tools: ["read_fixture"], required: false });
   } finally {
     server.closeAllConnections();
     server.close();

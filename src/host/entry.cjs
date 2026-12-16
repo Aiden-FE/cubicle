@@ -81,13 +81,12 @@ async function main() {
   /** @param {unknown} envelope */
   const send = (envelope) => port.postMessage(envelope);
 
-  const piAdapter = createPiAdapter({ dataDir: store.dataDir });
-
   const academy = createAcademy({
     dataDir: store.dataDir,
     mcpKey: () => vaultKey,
     store: { syncRoleProjection: (roles) => store.syncRoleProjection(roles, "academy") },
   });
+  const piAdapter = createPiAdapter({ dataDir: store.dataDir, resolveMcp: academy.connectors.resolve });
   store.syncRoleProjection(academy.listRoleProjections(), "academy");
 
   const runManager = createRunManager({
