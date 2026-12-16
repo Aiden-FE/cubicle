@@ -83,6 +83,8 @@ async function main() {
   const send = (envelope) => port.postMessage(envelope);
 
   const academy = createAcademy({
+    // Academy downloads use the browser session, including its proxy and protocol handlers.
+    fetch: (request, options) => require("electron").net.fetch(request instanceof URL ? request.href : request, options),
     dataDir: store.dataDir,
     mcpKey: () => vaultKey,
     store: { syncRoleProjection: (roles) => store.syncRoleProjection(roles, "academy"),
@@ -135,6 +137,7 @@ async function main() {
     const envelope = parseEnvelope(event.data);
     if (!envelope || envelope.kind !== "invoke") return;
     if (envelope.method === "host.shutdown") {
+      academy.batches.pause();
       void runManager.closeSessions().finally(() => {
         send(createReplySafe(envelope, { ok: true }));
         setTimeout(() => process.exit(0), 50);

@@ -2,6 +2,8 @@ import React, { useEffect, useState } from "react";
 import { AcademyModal, errorText, resourceVersionId } from "./AcademyModal.jsx";
 import { useDialog } from "./useDialog.js";
 import { AcademyBrowser, ResourceDetail } from "./AcademyBrowser.jsx";
+import { BatchTasks } from "./BatchTasks.jsx";
+import { BatchPreview } from "./AcademyBatch.jsx";
 import { SkillImport } from "./SkillImport.jsx";
 import { AcademyMcp } from "./AcademyMcp.jsx";
 import { ResourceLifecycle } from "./ResourceLifecycle.jsx";
@@ -58,6 +60,8 @@ export function AcademyPanel({ onClose, company }) {
   const [readiness, setReadiness] = useState(/** @type {Record<string, import("./RolePackageImport.jsx").SetupIssue[]>} */ ({}));
   const [importing, setImporting] = useState(false);
   const [modal, setModal] = useState(/** @type {ModalState | null} */ (null));
+  const [batch,setBatch] = useState(/** @type {ResourceEntry[]|null} */ (null));
+  const [job,setJob] = useState("");
   const [notice, setNotice] = useState("");
 
   useEffect(() => {
@@ -88,6 +92,32 @@ export function AcademyPanel({ onClose, company }) {
     );
     return () => { active = false; };
   }, [retry]);
+
+  // Refresh the directory after a background job finishes, without resetting an open editor.
+  useEffect(()=>{
+    if(!snapshot)return;
+    let live=true, timer=0;
+    async function track(){
+      try{
+        const jobs=/** @type {import("../../src/shared/academy-batch.js").Summary[]} */(await window.cubicle.invoke("academy.batch.list"));
+        if(!live)return;
+        if(jobs.some(j=>j.state==="queued"||j.state==="running"))timer=window.setTimeout(track,800);
+        else {
+          const latest=/** @type {Snapshot} */(await window.cubicle.invoke("academy.snapshot"));
+          if(live)setSnapshot(latest);
+        }
+      }catch(cause){if(live)setLoadError(errorText(cause));}
+    }
+    void track();
+    return ()=>{live=false;clearTimeout(timer);};
+  },[!!snapshot,job]);
+
+  async function closeTasks() {
+    try {
+      setSnapshot(/** @type {Snapshot} */(await window.cubicle.invoke("academy.snapshot")));
+    } catch (cause) {setLoadError(errorText(cause));}
+    finally {setJob("");}
+  }
 
   async function refresh() {
     setRefreshing(true);
@@ -165,7 +195,9 @@ export function AcademyPanel({ onClose, company }) {
           ))}
         </nav>
         <div className="academy-actions">
+          <button type="button" className="academy-button" data-testid="batch-tasks" onClick={()=>setJob("all")}>批量任务</button>
           {view === "roles" ? (<>
+            <button type="button" className="academy-button" data-testid="batch-edit" disabled={!snapshot || !roles.length} onClick={()=>setBatch([])}>批量编辑</button>
             <button type="button" className="academy-button" disabled={!snapshot || !company}
               data-testid="academy-role-package-import" onClick={() => setImportingRoles(true)}>导入角色包</button>
             <button type="button" className="academy-button" disabled={!snapshot || !roles.length}
@@ -226,8 +258,11 @@ export function AcademyPanel({ onClose, company }) {
         <AcademyBrowser key={view} installed={view === "installed"}
           entries={view === "installed" ? snapshot.installed : snapshot.resources}
           refreshing={refreshing} source={snapshot.source} onRefresh={refresh}
-          onBrowse={() => setView("catalog")} onDetail={setDetail} />
+          onBatch={setBatch} onBrowse={() => setView("catalog")} onDetail={setDetail} />
       )}
+      {batch && snapshot && <BatchPreview companyId={company?.id} entries={batch.length ? batch : snapshot.installed} edit={!batch.length} assign={view==="installed"} roles={roles} installed={snapshot.installed} onClose={()=>setBatch(null)}
+        onStart={id=>{setBatch(null);setJob(id);}} />}
+      {job && <BatchTasks id={job==="all"?"":job} onClose={()=>void closeTasks()} />}
       {detail && <ResourceDetail selected={snapshot?.installed.find((entry) => resourceVersionId(entry) === resourceVersionId(detail)) ?? detail} roles={roles}
         installed={!!snapshot?.installed.some((entry) => resourceVersionId(entry) === resourceVersionId(detail))}
         onClose={() => setDetail(null)} onAction={openModal}
@@ -253,7 +288,7 @@ export function AcademyPanel({ onClose, company }) {
           if (match && match.compatible) openModal({ kind: "install", entry: match });
           else { setView("catalog"); void refresh(); }
         }} />}
-      {importing && <SkillImport onClose={() => setImporting(false)} onInstall={completeInstall} />}
+      {importing && snapshot && <SkillImport roles={roles} installed={snapshot.installed} onClose={() => setImporting(false)} onStart={id=>{setImporting(false);setJob(id);}} />}
       {modal && snapshot && <AcademyModal state={modal} roles={roles} installed={snapshot.installed} company={company}
         onClose={() => setModal(null)} onInstall={completeInstall} onRoleSave={completeRole} />}
     </aside>

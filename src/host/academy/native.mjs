@@ -1,3 +1,5 @@
+import { createBatches } from "./batches.mjs";
+import { isDeepStrictEqual } from "node:util";
 import { appError } from "../../shared/apperror.mjs";
 import {
   ACADEMY_CATALOG_URL, ARTIFACT_LIMIT, CATALOG_LIMIT, download, parseJson, readArtifact,
@@ -107,7 +109,7 @@ export function createAcademy({ dataDir, store, piVersion = "1.8.0", fetch: fetc
   }
 
   /** @param {unknown} payload */
-  async function install(payload) {
+  async function installEntry(payload) {
     const body = record(payload);
     if (body?.confirmed !== true) {
       throw appError("academy_resource_unconfirmed", "请确认学院资源的来源与版本后再安装");
@@ -135,11 +137,26 @@ export function createAcademy({ dataDir, store, piVersion = "1.8.0", fetch: fetc
       }
       entry = await operation;
     }
-    return { ...entry, key, ok: /** @type {const} */ (true), echo: `已安装 ${entry.name} ${entry.version}`, snapshot: view() };
+    return { ...entry, key };
+  }
+
+  /** @param {unknown} payload */
+  async function install(payload) {
+    const entry = await installEntry(payload);
+    return { ...entry, ok: /** @type {const} */ (true), echo: `已安装 ${entry.name} ${entry.version}`, snapshot: view() };
   }
 
   /** @param {unknown} payload */
   async function saveRole(payload) {
+    const body=record(payload);
+    const expected=record(body?.expected);
+    if(expected) {
+      const latest=roles.listAllConfigs().find(r=>r.key===body?.key);
+      if (!latest || !isDeepStrictEqual(expected.resources,latest.resources) || !isDeepStrictEqual(expected.tools,latest.tools) ||
+        !isDeepStrictEqual(expected.mcpGrants??{},latest.mcpGrants??{})) {
+        throw appError("academy_role_changed","该角色能力已变更，请重新打开角色编辑器核对后保存。");
+      }
+    }
     const role = roles.saveRole(payload);
     store?.syncRoleProjection(roles.listRoleProjections());
     return role;
@@ -151,5 +168,14 @@ export function createAcademy({ dataDir, store, piVersion = "1.8.0", fetch: fetc
     return { ...entry, key: resourceKey(entry), ok: true, echo: `已安装 ${entry.name} ${entry.version}`, snapshot: view() };
   }
 
-  return { snapshot, refresh, install, previewSkill: importer.previewSkill, installSkill, connectors, lifecycle, rolePackages, ...roles, saveRole };
+  /** @param {unknown} payload */
+  async function installBatchItem(payload) {
+    const ref = readRef(payload);
+    if(!local.entryAt(ref)){
+      const staged=importer.publishStaged(ref);
+      if(staged)return staged;
+    }
+    return installEntry(payload);
+  }
+  return { previewChoice: importer.previewChoice, batches: createBatches(local, installBatchItem, importer.stage, roles, ()=>store?.syncRoleProjection(roles.listRoleProjections())), snapshot, refresh, install, previewSkill: importer.previewSkill, installSkill, connectors, lifecycle, rolePackages, ...roles, saveRole };
 }

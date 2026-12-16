@@ -1,6 +1,6 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { parse } from "yaml";
 import { appError } from "../../shared/apperror.mjs";
 import { ARTIFACT_LIMIT, download, hash, identifier, parseJson, readArtifact, record, text } from "./catalog.mjs";
@@ -14,9 +14,36 @@ const ignored = /(?:^|\/)(?:\.git|node_modules|__pycache__|\.DS_Store|\.env(?:\.
 const tooLarge = () => invalid("技能包最多包含 2048 个文件，打包后不能超过 16 MiB。");
 
 /** @param {unknown} source */
-async function localFiles(source) {
+async function localFiles(source, single = false) {
   if (typeof source !== "string" || !path.isAbsolute(source)) throw invalid("请先选择技能文件夹。");
   const root = await fs.realpath(source);
+  if (single && root !== source) throw invalid("所选目录已变更。");
+  if (!single) {
+    /** @type {{name:string,url:string}[]} */
+    const choices = [];
+    /** @param {string} dir @param {string} relative */
+    async function scan(dir, relative) {
+      const entries = await fs.readdir(dir,{withFileTypes:true});
+      if (entries.some(e=>e.name==="SKILL.md" && e.isFile())) choices.push({name:relative || ".",url:dir});
+      for (const item of entries) {
+        if (!item.isDirectory() || item.isSymbolicLink() || ignored.test(item.name)) continue;
+        const child = path.join(dir,item.name);
+        if (await fs.realpath(child) === child) await scan(child, relative ? relative+"/"+item.name : item.name);
+      }
+    }
+    await scan(root,"");
+    if (choices.length !== 1) {
+      if (!choices.length) throw invalid("没有找到 SKILL.md。");
+      return {choices};
+    }
+    return collectLocal(choices[0].url);
+  }
+  return collectLocal(root);
+}
+
+/** @param {string} root */
+async function collectLocal(root) {
+  if (await fs.realpath(root) !== root) throw invalid("所选目录已变更。");
   /** @type {FileSource[]} */
   const files = [];
   const skill = await fs.lstat(path.join(root, "SKILL.md")).catch(() => null);
@@ -29,10 +56,15 @@ async function localFiles(source) {
       const file = path.join(folder, item.name);
       if (item.isSymbolicLink() || await fs.realpath(file) !== file) throw invalid("不支持链接文件：" + name);
       if (name.length > 220 || name.split("/").length > 20) throw invalid("文件路径过长：" + name);
-      if (item.isDirectory()) await visit(file, name + "/");
+      if (item.isDirectory()) {
+        if (!(await fs.lstat(path.join(file,"SKILL.md")).catch(() => null))?.isFile()) await visit(file, name + "/");
+      }
       else if (item.isFile()) {
         if (files.length >= 2048) throw tooLarge();
-        files.push({ name, size: (await fs.stat(file)).size, load: () => fs.readFile(file) });
+        files.push({ name, size: (await fs.stat(file)).size, load: async () => {
+          if (await fs.realpath(file) !== file) throw invalid("不支持链接文件：" + name);
+          return fs.readFile(file);
+        } });
       } else throw invalid("不支持特殊文件：" + name);
     }
   }
@@ -65,7 +97,7 @@ function githubSource(source) {
 const encodePath = (file) => file.split("/").map(encodeURIComponent).join("/");
 
 /** @param {typeof fetch} fetcher @param {unknown} source */
-async function githubFiles(fetcher, source) {
+async function githubFiles(fetcher, source, single = false) {
   const { repo, ref, prefix } = githubSource(source);
   const api = "https://api.github.com/repos/" + repo;
   /** @param {string} route */
@@ -88,8 +120,9 @@ async function githubFiles(fetcher, source) {
   });
   if (!folders.length) throw invalid("没有找到 SKILL.md，请检查仓库和目录。");
   const base = "https://github.com/" + repo + "/tree/" + sha;
-  if (folders.length > 1 && !folders.includes(prefix)) {
-    return { choices: folders.map((dir) => ({ name: dir.slice(0, -1), url: base + "/" + encodePath(dir.slice(0, -1)) })) };
+  if (single && !folders.includes(prefix)) throw invalid("所选技能已变更。");
+  if (folders.length > 1 && !single) {
+    return { choices: folders.map((dir) => ({ name: dir.slice(prefix.length, -1) || ".", url: base + (dir ? "/" + encodePath(dir.slice(0, -1)) : "") })) };
   }
   const dir = folders.includes(prefix) ? prefix : folders[0];
   const nested = folders.filter((other) => other !== dir && other.startsWith(dir));
@@ -141,16 +174,40 @@ function metadata(markdown) {
 
 /** @param {LocalAcademy} local @param {typeof fetch} fetcher */
 export function createSkillImporter(local, fetcher) {
-  /** @type {{entry: import("./catalog.mjs").CatalogEntry, bytes: Buffer} | undefined} */
-  let pending;
+  /** @type {Map<string, {entry:import("./catalog.mjs").CatalogEntry, bytes:Buffer}>} */
+  const pending = new Map();
+  /** @type {Map<string, {origin:"local"|"github", url:string}>} */
+  const candidates = new Map();
   let request = 0;
 
   /** @param {"github" | "local"} origin @param {unknown} source */
   async function previewSkill(origin, source) {
-    const currentRequest = ++request;
-    pending = undefined;
+    ++request;
+    pending.clear();
+    candidates.clear();
     const result = origin === "local" ? await localFiles(source) : await githubFiles(fetcher, source);
-    if ("choices" in result) return result;
+    if ("choices" in result && result.choices) return { choices:result.choices.map(({name,url})=>{
+      const token=randomUUID();
+      candidates.set(token,{origin,url});
+      return {name,url,token};
+    }) };
+    if (!("files" in result) || !result.files) throw invalid("请重新扫描目录。");
+    return prepare(origin,result);
+  }
+
+  /** @param {unknown} token */
+  async function previewChoice(token) {
+    const candidate = typeof token === "string" && candidates.get(token);
+    if (!candidate) throw invalid("请重新扫描目录。");
+    const {origin,url} = candidate;
+    const result = origin === "local" ? await collectLocal(url) : await githubFiles(fetcher,url,true);
+    if (!result.files) throw invalid("请重新扫描目录。");
+    return prepare(origin,result);
+  }
+
+  /** @param {"local"|"github"} origin @param {{files:FileSource[],url:string}} result */
+  async function prepare(origin,result) {
+    const currentRequest = request;
     const { files, url } = result;
     if (files.length > 2048 || files.reduce((sum, file) => sum + file.size, 0) > ARTIFACT_LIMIT) throw tooLarge();
     files.sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
@@ -183,7 +240,10 @@ export function createSkillImporter(local, fetcher) {
       if (current && current.sha256 !== entry.sha256) { patch++; continue; }
       readArtifact(bytes, entry);
       if (currentRequest !== request) throw invalid("已切换预览，请重新选择技能。");
-      pending = { bytes, entry };
+      if ([...pending.values()].some(p=>p.entry.id===id && p.entry.version===version && p.entry.sha256!==entry.sha256)) {
+        patch++; continue;
+      }
+      pending.set(entry.sha256,{bytes,entry});
       // The packaged bytes stay in AgentHost. Bound the text sent across IPC.
       const limit = 64 * 1024;
       return {
@@ -196,13 +256,32 @@ export function createSkillImporter(local, fetcher) {
   /** @param {unknown} payload */
   function installSkill(payload) {
     const body = record(payload);
-    if (body?.confirmed !== true || !pending || body.sha256 !== pending.entry.sha256) {
+    const preview = typeof body?.sha256 === "string" && pending.get(body.sha256);
+    if (body?.confirmed !== true || !preview) {
       throw appError("academy_resource_unconfirmed", "请重新预览并确认要安装的技能。");
     }
-    const { entry, bytes } = pending;
+    const { entry, bytes } = preview;
     const installed = local.publish(entry, bytes, readArtifact(bytes, entry));
-    pending = undefined;
+    pending.delete(entry.sha256);
     return installed;
   }
-  return { previewSkill, installSkill };
+  return { previewSkill, previewChoice, installSkill,
+    /** @param {import("./catalog.mjs").ResourceRef} ref */
+    stage(ref) {
+      const preview=pending.get(ref.sha256);
+      if(!preview || local.refKey(preview.entry)!==local.refKey(ref)) return;
+      local.writeState("batch-"+ref.sha256+".json",{entry:preview.entry,content:preview.bytes.toString("base64")});
+      pending.delete(ref.sha256);
+    },
+    /** @param {import("./catalog.mjs").ResourceRef} ref */
+    publishStaged(ref) {
+      const stored=record(local.stateFile("batch-"+ref.sha256+".json",2*ARTIFACT_LIMIT));
+      if (!stored) return;
+      const entry=readInstalledEntry(stored.entry);
+      const bytes=Buffer.from(String(stored.content),"base64");
+      if(local.refKey(entry)!==local.refKey(ref)||hash(bytes)!==ref.sha256)throw invalid("暂存内容校验失败，请重新预览。");
+      return local.publish(entry,bytes,readArtifact(bytes,entry));
+    }
+  };
+
 }

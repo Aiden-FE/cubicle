@@ -107,6 +107,13 @@ function ResourcePicker({ kind, review, installed, assigned, onClose, onChange }
                 }
                 return next;
               })}>选择搜索结果</button>
+            <button type="button" className="academy-button" data-testid="academy-role-remove-results"
+              disabled={!results.some(({key})=>draft.has(key))}
+              onClick={() => setDraft(current => {
+                const next = new Map(current);
+                for (const {key} of results) next.delete(key);
+                return next;
+              })}>移除搜索结果</button>
           </header>
           <ul data-testid="academy-role-available">
             {results.map(({ key, entry, selectable }) => <li key={key}>

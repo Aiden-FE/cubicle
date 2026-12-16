@@ -75,7 +75,7 @@ export function AcademyModal({ state, roles, installed, company, onClose, onInst
         resources: [...assigned.values()].map(resourceRef),
         mcpGrants: Object.fromEntries([...assigned.values()].filter(({ kind, id }) => kind === "mcp" && Object.hasOwn(mcpGrants, id))
           .map(({ id }) => [id, mcpGrants[id]])),
-        ...(existingRole ? { tools: existingRole.tools } : {}),
+        ...(existingRole ? { tools: existingRole.tools, expected: { resources:existingRole.resources, tools:existingRole.tools, mcpGrants:existingRole.mcpGrants } } : {}),
         ...(existingRole?.role ? { role: resourceRef(existingRole.role) } : {}),
       };
       const { role } = /** @type {RoleSaveResult} */ (await window.cubicle.invoke("academy.role.save", payload));

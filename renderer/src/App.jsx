@@ -6,6 +6,7 @@ import { TaskBench } from "./TaskBench.jsx";
 import { LeftRail } from "./LeftRail.jsx";
 import { RosterPanel } from "./RosterPanel.jsx";
 import { WorkClockPanel } from "./WorkClockPanel.jsx";
+import { BatchRecovery } from "./BatchTasks.jsx";
 import { AcademyPanel } from "./AcademyPanel.jsx";
 import { TaskHandle } from "./TaskHandle.jsx";
 import { SettingsModal } from "./SettingsModal.jsx";
@@ -324,6 +325,7 @@ export function App() {
       data-host-state={status.state ?? "unknown"}
       data-off-duty={offDuty ? "true" : "false"}
     >
+      <BatchRecovery online={status.state==="online"} />
       <OfficeFloor
         snapshot={snapshot}
         status={status}

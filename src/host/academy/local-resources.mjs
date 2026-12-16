@@ -241,6 +241,15 @@ export function createLocalAcademy(dataDir) {
     writeState("archives.json", [...archives]);
   }
 
-  return { stateFile, writeState, entryAt, requireEntry, read, publish, list, remove, setArchived,
+  /** @param {string} sha */
+  function discardPreview(sha) {
+    if (/^[0-9a-f]{64}$/.test(sha)) fs.rmSync(path.join(root,"batch-"+sha+".json"),{force:true});
+  }
+
+  /** @param {string} id */
+  function discardBatch(id) {
+    if (/^[0-9a-f-]{36}$/.test(id)) fs.rmSync(path.join(root,"job-"+id+".json"),{force:true});
+  }
+  return { stateFile, writeState, discardBatch, discardPreview, entryAt, requireEntry, read, publish, list, remove, setArchived,
     archivedKeys, refKey, isArchived: (/** @type {ResourceRef} */ ref) => archivedKeys().has(refKey(ref)) };
 }
