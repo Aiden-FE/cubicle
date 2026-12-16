@@ -28,6 +28,8 @@ export interface CubicleBridge {
   /** 通过系统对话框选择目录，取消时返回 null。 */
   pickWorkspaceFolder(): Promise<string | null>;
   pickSkillFolder(): Promise<unknown>;
+  exportRolePackage(input: unknown): Promise<boolean>;
+  pickRolePackage(): Promise<unknown>;
   /** 先显示原生确认框，确认后初始化选择的目录。 */
   confirmInitializeWorkspace(workspaceRoot: string): Promise<{ initialized: boolean; error?: string }>;
   /** 按项目组 ID 打开已绑定目录，成功时返回空字符串。 */

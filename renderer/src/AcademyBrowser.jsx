@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { AcademyDialog, KIND_LABELS, resourceVersionId } from "./AcademyModal.jsx";
 import { resourceSummary } from "./academy-summaries.js";
+import { sourceLabel } from "./academy-resource-ref.js";
 
 /**
  * @typedef {import("./AcademyPanel.jsx").ResourceEntry} ResourceEntry
@@ -15,11 +16,6 @@ const REQUIREMENT_LABELS = {
   service: "外部服务",
   host: "宿主能力",
 };
-
-/** @param {ResourceEntry} entry */
-function sourceLabel(entry) {
-  return entry.origin === "github" ? "GitHub" : entry.origin === "local" ? "本地导入" : "官方目录";
-}
 
 /**
  * @param {{ entries: ResourceEntry[], installed: boolean, refreshing: boolean, source: string,
@@ -101,9 +97,9 @@ export function AcademyBrowser({ entries, installed, refreshing, source, onRefre
 
 /**
  * @param {{ selected: ResourceEntry, roles: AcademyRole[], installed: boolean,
- *   onClose: () => void, onAction: (state: ModalState) => void }} props
+ *   onClose: () => void, onAction: (state: ModalState) => void, onManage: (entry: ResourceEntry) => void }} props
  */
-export function ResourceDetail({ selected, installed, roles, onClose, onAction }) {
+export function ResourceDetail({ selected, installed, roles, onClose, onAction, onManage }) {
   const [roleKey, setRoleKey] = useState("");
   const assigned = roles.filter((role) => role.resources.some((ref) => resourceVersionId(ref) === resourceVersionId(selected)));
   const role = roles.find((item) => item.key === roleKey) ?? null;
@@ -116,7 +112,7 @@ export function ResourceDetail({ selected, installed, roles, onClose, onAction }
         <dl className="academy-metadata">
           <div><dt>类型</dt><dd>{KIND_LABELS[selected.kind]}</dd></div>
           <div><dt>用途</dt><dd>{selected.categories?.join("、") || "未分类"}</dd></div>
-          <div><dt>版本</dt><dd><code>{selected.version}</code>{installed && " · 已安装"}</dd></div>
+          <div><dt>版本</dt><dd><code>{selected.version}</code>{selected.archived ? " · 已归档" : installed && " · 已安装"}</dd></div>
           <div><dt>SHA-256</dt><dd><code title={selected.sha256}>{selected.sha256}</code></dd></div>
           {selected.pi && <div><dt>兼容 pi</dt><dd><code>{selected.pi}</code></dd></div>}
           <div className="academy-source-meta"><dt>来源 · {sourceLabel(selected)}</dt><dd>{selected.url}</dd></div>
@@ -150,6 +146,8 @@ export function ResourceDetail({ selected, installed, roles, onClose, onAction }
             {installed ? "启用角色模板" : "安装此版本"}
           </button>
         ) : <>
+          <button type="button" className="academy-button" onClick={() => onManage(selected)}>引用与归档</button>
+          {!selected.archived && <>
           <select className="academy-input" aria-label="分配给角色" value={roleKey} onChange={(event) => setRoleKey(event.target.value)}>
             <option value="">新建角色</option>
             {roles.map((item) => <option key={item.key} value={item.key}>{item.name}{assigned.includes(item) ? "（已分配）" : ""}</option>)}
@@ -158,6 +156,7 @@ export function ResourceDetail({ selected, installed, roles, onClose, onAction }
             onClick={() => onAction({ kind: "edit", role, assign: selected })}>
             {role && assigned.includes(role) ? "编辑角色" : "分配给角色"}
           </button>
+          </>}
         </>}
       </footer>
     </AcademyDialog>

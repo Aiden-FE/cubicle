@@ -18,7 +18,7 @@ const reserved = new Set(["constructor", "prototype", "__proto__"]);
  * @typedef {{kind: Kind, id: string, version: string, sha256: string}} ResourceRef
  * @typedef {"cli" | "runtime" | "credential" | "service" | "host"} RequirementKind
  * @typedef {{kind: RequirementKind, name: string, detail?: string}} Requirement
- * @typedef {ResourceRef & {name: string, description: string, url: string, origin?: "github" | "local", pi?: string, requirements?: Requirement[], categories?: string[]}} CatalogEntry
+ * @typedef {ResourceRef & {name: string, description: string, url: string, origin?: "github" | "local" | "manual" | "package", pi?: string, requirements?: Requirement[], categories?: string[], credentialScope?: string}} CatalogEntry
  * @typedef {import('./neo-mcp.mjs').McpServer} McpServer
  * @typedef {{kind: 'skill', files: Record<string, string | Buffer>}} SkillArtifact
  * @typedef {{kind: 'mcp', server: McpServer}} McpArtifact
@@ -279,15 +279,16 @@ function invalidArtifact(message) {
 function envReferences(value, keyPattern) {
   if (value === undefined) return undefined;
   const map = record(value);
-  if (!map || Object.entries(map).some(([key, ref]) => !keyPattern.test(key) || reserved.has(key.toLowerCase())
-    || typeof ref !== "string" || !/^env:[A-Za-z_][A-Za-z0-9_]*$/.test(ref))) {
-    throw invalidArtifact("MCP 凭据须引用 env:VAR");
+  if (!map) throw invalidArtifact("MCP 凭据须为键值对象");
+  for (const [key, ref] of Object.entries(map)) {
+    if (!keyPattern.test(key) || reserved.has(key.toLowerCase())) throw invalidArtifact(`MCP 凭据字段名无效：${key.slice(0, 120)}`);
+    if (typeof ref !== "string" || !/^env:[A-Za-z_][A-Za-z0-9_]*$/.test(ref)) throw invalidArtifact(`MCP 凭据字段 ${key} 须引用 env:VAR`);
   }
   return /** @type {Record<string, string>} */ (map);
 }
 
 /** @param {unknown} value @returns {McpServer} */
-function readMcpServer(value) {
+export function readMcpServer(value) {
   const server = record(value);
   if (server?.transport === "stdio") {
     const command = text(server.command, 512);

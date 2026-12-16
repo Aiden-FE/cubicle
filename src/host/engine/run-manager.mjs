@@ -42,7 +42,8 @@ const HISTORY_CAP = 400;
  * @typedef {import("../store.mjs").RunRow} RunRow
  *
  * @typedef {{ prompt(text: string): Promise<void>, abort(): Promise<void>, retire?(): void | Promise<void>, sessionFile(): string | null }} LiveSession
- * @typedef {{ fingerprint: string, rolePersona?: string, skillPaths?: string[], extensionPaths?: string[], mcpServers?: import("../academy/neo-mcp.mjs").McpServers }} AcademyAssembly
+ * @typedef {{ fingerprint: string, rolePersona?: string, skillPaths?: string[], extensionPaths?: string[], mcpServers?: import("../academy/neo-mcp.mjs").McpServers,
+ *   mcpConnectors?: import("../academy/mcp-grants.mjs").PinnedConnector[] }} AcademyAssembly
  * @typedef {{ employee: unknown, session: EmployeeSessionRow, instructions: string, assembly?: AcademyAssembly | null, gitIdentity?: import('../git/runtime.mjs').GitIdentity, toolEnv?: NodeJS.ProcessEnv, onEvent: (event: NormalizedEvent) => void }} AdapterInput
  *
  * @typedef {object} ActiveRun
@@ -313,6 +314,9 @@ export function createRunManager({
     finishRun(runRef, event);
   }
 
+  /** @type {Map<number, {employeeId: number, pin: unknown}>} */
+  const academyPinsInUse = new Map();
+
   /**
    * @param {{ employeeId: number, text: string, task?: { id: number } | null, resume?: boolean, probe?: boolean }} input
    * @returns {{ run: RunRow, session: EmployeeSessionRow }}
@@ -417,6 +421,9 @@ export function createRunManager({
       usageReported: false,
     };
     active.set(employeeId, runRef);
+    if (employee.roleSnapshot.capabilities?.academy) {
+      academyPinsInUse.set(run.id, { employeeId, pin: employee.roleSnapshot.capabilities.academy });
+    }
     lastRunEvents.set(employeeId, { runId: run.id, events: [] });
     // Run-level watchdog: an engine that never settles must not keep the
     // employee busy forever (whenQuiet / 等完成 would hang for 30 minutes).
@@ -438,6 +445,7 @@ export function createRunManager({
     pushEvent(runRef, { type: "session_start", sessionId: String(session.id) });
     if (runRef.managedWorktree && task) runningWorktrees.add(task.id);
     runRef.completion = runFlow(runRef, employee, session, adapter).finally(() => {
+      academyPinsInUse.delete(run.id);
       if (runRef.managedWorktree && task) runningWorktrees.delete(task.id);
     });
     void runRef.completion.catch(() => {
@@ -472,6 +480,8 @@ export function createRunManager({
     };
     const worktree = runRef.run.taskId === null ? null : store.taskById(runRef.run.taskId)?.worktree;
     const taskId = runRef.run.taskId;
+    /** @type {LiveSession | null} */
+    let openedMcp = null;
     try {
       if (worktree && taskId !== null) {
         if (!taskWorktrees) throw appError("worktree_unavailable", "工单工作区运行时尚未配置。");
@@ -503,7 +513,7 @@ export function createRunManager({
       const fingerprint = JSON.stringify([adapterFingerprint, assembly?.fingerprint ?? null, instructions, tools ?? null, gitIdentity ?? null]);
       if (runRef.finished || runRef.aborted) return;
       let handle = liveSessions.get(session.id) ?? null;
-      if (handle && (sessionFingerprints.get(session.id) ?? null) !== fingerprint) {
+      if (handle && ((sessionFingerprints.get(session.id) ?? null) !== fingerprint || assembly?.mcpConnectors?.length)) {
         runRef.live = null;
         await retireSession(session.id);
         handle = null;
@@ -539,11 +549,16 @@ export function createRunManager({
         } finally {
           runRef.opening = null;
         }
+        if (assembly?.mcpConnectors?.length && (runRef.finished || runRef.aborted || runRef.paused)) {
+          await handle.retire?.();
+          return;
+        }
         liveSessions.set(session.id, handle);
         lastEngineSession.set(engineKey, session.id);
         sessionFingerprints.set(session.id, fingerprint);
       }
       runRef.live = handle;
+      if (assembly?.mcpConnectors?.length) openedMcp = handle;
       savePointerOnce();
       if (runRef.finished) return;
       if (runRef.aborted) {
@@ -591,6 +606,8 @@ export function createRunManager({
       const message = err instanceof Error ? err.message : String(err);
       pushEvent(runRef, { type: "error", code, message });
       endRunSynthetically(runRef, "failed");
+    } finally {
+      if (openedMcp && liveSessions.get(session.id) === openedMcp) await retireSession(session.id);
     }
   }
 
@@ -676,6 +693,8 @@ export function createRunManager({
     return Array.from(active.values(), (runRef) => runRef.run);
   }
 
+  const activeAcademyPins = () => [...academyPinsInUse.values()];
+
   /**
    * Ride every run event (the same payload the transport emits) from inside
    * the host — used by the admission probe to observe its own runs without
@@ -757,7 +776,7 @@ export function createRunManager({
   }
 
   return {
-    start, abort, pause, history, whenQuiet, activeRuns, subscribe, closeSessions, releaseTaskWorktree, sweepTaskWorktrees,
+    start, abort, pause, history, whenQuiet, activeRuns, activeAcademyPins, subscribe, closeSessions, releaseTaskWorktree, sweepTaskWorktrees,
     /** @param {boolean} accepting */
     setAcceptingRuns(accepting) { acceptingRuns = accepting; },
   };

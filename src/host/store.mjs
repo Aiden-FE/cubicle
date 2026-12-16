@@ -1472,6 +1472,25 @@ export function openStore({ dataDir }) {
       return rows.map((row) => employeeRecord(/** @type {Record<string, unknown>} */ (row)));
     },
 
+    /** @param {{employeeId: number, capabilities: import("./employee-config.mjs").EmployeeCapabilities}[]} changes */
+    updateAcademyPins(changes) {
+      db.exec("BEGIN");
+      try {
+        const get = db.prepare("SELECT role_snapshot FROM employee WHERE id = ?");
+        const put = db.prepare("UPDATE employee SET role_snapshot = ? WHERE id = ?");
+        for (const { employeeId, capabilities } of changes) {
+          const row = get.get(employeeId);
+          if (!row) throw appError("unknown_employee", `找不到员工 ${employeeId}`);
+          const snapshot = /** @type {RoleSnapshot} */ (parseJsonOr(row.role_snapshot, UNKNOWN_ROLE_SNAPSHOT));
+          put.run(JSON.stringify({ ...snapshot, capabilities }), employeeId);
+        }
+        db.exec("COMMIT");
+      } catch (error) {
+        db.exec("ROLLBACK");
+        throw error;
+      }
+    },
+
     /**
      * Conversations are scoped by employee, engine, and workspace. The empty
      * scope keeps the pre-binding employee workspace and its resume pointer.

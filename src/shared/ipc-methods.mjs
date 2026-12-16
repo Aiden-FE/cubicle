@@ -60,10 +60,22 @@ export const RENDERER_METHODS = new Set([
   "academy.install",
   "academy.skill.github",
   "academy.skill.install",
+  "academy.mcp.preview",
+  "academy.mcp.save",
+  "academy.mcp.inspect",
+  "academy.mcp.bind",
+  "academy.mcp.test",
+  "academy.resource.usage",
+  "academy.resource.change",
+  "academy.rolePackage.previewExport",
+  "academy.rolePackage.import",
+  "academy.rolePackage.readiness",
 ]);
 
 /** Main-process-only methods (never reachable from a renderer). */
 export const MAIN_ONLY_METHODS = new Set([
+  "academy.rolePackage.exportFile",
+  "academy.rolePackage.previewImport",
   "academy.skill.local",
   "host.exitStatus", "host.pauseAll", "host.awaitQuiet", "host.prepareUpdate", "host.cancelUpdate", "host.shutdown", "projectGroup.initWorkspace",
 ]);

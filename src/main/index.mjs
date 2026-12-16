@@ -21,6 +21,8 @@ import { readPackageVersion, resolveAboutVersion } from "./app-version.mjs";
 import { recordHostPid, sweepCrashResidue } from "./crash-residue.mjs";
 import { registerAppUpdates } from "./update-ipc.mjs";
 import { openNetworkSettings } from "./network-settings.mjs";
+import { mcpVaultKey } from "./mcp-vault.mjs";
+import { registerRolePackageIpc } from "./role-package-ipc.mjs";
 import { RENDERER_METHODS } from "../shared/ipc-methods.mjs";
 import { createInvoke, createEvent, createReply, createErrorReply, parseEnvelope, TOPICS } from "../shared/envelope.mjs";
 
@@ -138,6 +140,9 @@ const supervisor = createHostSupervisor({
       session: session.defaultSession,
       stdio: "pipe",
       env: { ...process.env, CUBICLE_DATA_DIR: dataDir },
+    });
+    child.once("spawn", () => {
+      void mcpVaultKey(dataDir).then((key) => { if (child.pid) child.postMessage({ type: "mcp-vault-key", key }); });
     });
     // Electron publishes the process ID on `spawn`. Record it before a crash
     // can leave this utility process or its tool commands running.
@@ -319,6 +324,8 @@ ipcMain.handle("cubicle:pick-workspace-folder", async (event) => {
   });
   return result.canceled ? null : result.filePaths[0] ?? null;
 });
+
+registerRolePackageIpc({ getWindow: () => mainWindow, invokeHost });
 
 ipcMain.handle("cubicle:pick-skill-folder", async (event) => {
   const owner = mainWindow;

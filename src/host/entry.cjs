@@ -12,6 +12,16 @@ async function main() {
     throw new Error("CUBICLE_DATA_DIR is required");
   }
 
+  /** @type {Buffer | undefined} */
+  let vaultKey;
+  /** @param {{ data: { type?: string, key?: string | null } }} event */
+  function receiveVaultKey(event) {
+    if (event.data?.type !== "mcp-vault-key") return;
+    process.parentPort.off("message", receiveVaultKey);
+    if (event.data.key) vaultKey = Buffer.from(event.data.key, "hex");
+  }
+  process.parentPort.on("message", receiveVaultKey);
+
   // Install Chromium-backed fetch before loading request clients. The host
   // was forked with Cubicle's browser session, which owns proxy settings.
   const { net } = require("electron");
@@ -71,12 +81,13 @@ async function main() {
   /** @param {unknown} envelope */
   const send = (envelope) => port.postMessage(envelope);
 
-  const piAdapter = createPiAdapter({ dataDir: store.dataDir });
-
   const academy = createAcademy({
     dataDir: store.dataDir,
-    store: { syncRoleProjection: (roles) => store.syncRoleProjection(roles, "academy") },
+    mcpKey: () => vaultKey,
+    store: { syncRoleProjection: (roles) => store.syncRoleProjection(roles, "academy"),
+      listAllEmployees: store.listAllEmployees, updateAcademyPins: store.updateAcademyPins, listRoles: store.listRoles },
   });
+  const piAdapter = createPiAdapter({ dataDir: store.dataDir, resolveMcp: academy.connectors.resolve });
   store.syncRoleProjection(academy.listRoleProjections(), "academy");
 
   const runManager = createRunManager({

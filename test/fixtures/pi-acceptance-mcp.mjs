@@ -16,6 +16,8 @@ for await (const line of createInterface({ input: process.stdin })) {
       name: "echo",
       description: "Echoes the requested value",
       inputSchema: { type: "object", properties: { value: { type: "string" } }, required: ["value"] },
+    }, {
+      name: "new_tool", description: "A newly discovered fixture tool", inputSchema: { type: "object" },
     }] };
   } else if (method === "tools/call" && params.name === "echo") {
     const authorized = process.env.ACADEMY_FIXTURE_TOKEN === "pi-mcp-fixture-secret";

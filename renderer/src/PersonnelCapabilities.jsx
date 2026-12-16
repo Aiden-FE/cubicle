@@ -2,20 +2,21 @@ import React, { useEffect, useId, useState } from "react";
 
 const MAX_PROMPT_LENGTH = 32000;
 
-/** @typedef {{name: string, label?: string, source?: string, selected: boolean, unavailable?: boolean, requiresConfirmation?: boolean}} Resource */
-/** @typedef {{skills: string[], mcpServers: string[]}} Selection */
-/** @typedef {{skills: Resource[], mcpServers: Resource[], systemPrompt: string, tools?: string[]}} Catalog */
+/** @typedef {{name: string, label?: string, source?: string, selected: boolean, unavailable?: boolean, requiresConfirmation?: boolean, setup?: string}} Resource */
+/** @typedef {{skills: string[], mcpServers: string[], plugins: string[]}} Selection */
+/** @typedef {{skills: Resource[], mcpServers: Resource[], plugins?: Resource[], systemPrompt: string, tools?: string[]}} Catalog */
 
 /**
  * Capabilities are opt-in employee overrides. A null prompt follows the role;
  * a custom draft is kept across mode changes, including an intentional "".
- * @param {{roleId: number} | {employeeId: number} | null} target
+ * @param {{roleId: number} | {employeeId: number, latest?: boolean} | null} target
  * @param {string | null} [initialPrompt]
  */
 export function usePersonnelCapabilities(target, initialPrompt = null) {
   const roleId = target && "roleId" in target ? target.roleId : null;
   const employeeId = target && "employeeId" in target ? target.employeeId : null;
-  const [lookup, setLookup] = useState(/** @type {{roleId: number | null, employeeId: number | null, catalog?: Catalog, error?: string} | null} */ (null));
+  const latest = target && "latest" in target ? target.latest : undefined;
+  const [lookup, setLookup] = useState(/** @type {{roleId: number | null, employeeId: number | null, latest?: boolean, catalog?: Catalog, error?: string} | null} */ (null));
   const [attempt, setAttempt] = useState(0);
   const [inherit, setInherit] = useState(initialPrompt === null);
   const [custom, setCustom] = useState(/** @type {string | null} */ (initialPrompt));
@@ -25,26 +26,31 @@ export function usePersonnelCapabilities(target, initialPrompt = null) {
   useEffect(() => {
     if (roleId === null && employeeId === null) return;
     let active = true;
-    const payload = roleId === null ? { employeeId } : { roleId };
+    const payload = roleId === null ? { employeeId, latest } : { roleId };
+    setSelection(null);
+    setConfirmed(false);
+    setLookup(null);
     window.cubicle.invoke("employee.capabilities", payload)
       .then((data) => {
-        if (active) setLookup({ roleId, employeeId, catalog: /** @type {Catalog} */ (data) });
+        if (active) setLookup({ roleId, employeeId, latest, catalog: /** @type {Catalog} */ (data) });
       })
       .catch((error) => {
-        if (active) setLookup({ roleId, employeeId, error: error?.message ?? "读取能力清单失败" });
+        if (active) setLookup({ roleId, employeeId, latest, error: error?.message ?? "读取能力清单失败" });
       });
     return () => { active = false; };
-  }, [roleId, employeeId, attempt]);
+  }, [roleId, employeeId, latest, attempt]);
 
-  const current = lookup && lookup.roleId === roleId && lookup.employeeId === employeeId ? lookup : null;
+  const current = lookup && lookup.roleId === roleId && lookup.employeeId === employeeId && lookup.latest === latest ? lookup : null;
   const catalog = current?.catalog;
   const defaults = catalog && {
     skills: selectedNames(catalog.skills),
     mcpServers: selectedNames(catalog.mcpServers),
+    plugins: selectedNames(catalog.plugins ?? []),
   };
   const selected = selection ?? defaults;
   const dirty = Boolean(selection && defaults && (
     !sameSelection(selection.skills, defaults.skills) || !sameSelection(selection.mcpServers, defaults.mcpServers)
+    || !sameSelection(selection.plugins, defaults.plugins)
   ));
   const needsConfirmation = Boolean(catalog && selected && (dirty || roleId !== null) && (
     needsConsent(catalog.skills, selected.skills) || needsConsent(catalog.mcpServers, selected.mcpServers)
@@ -52,8 +58,9 @@ export function usePersonnelCapabilities(target, initialPrompt = null) {
   const capabilities = selected && (dirty || needsConfirmation)
     ? { ...selected, ...(needsConfirmation && confirmed ? { confirmed: true } : {}) }
     : undefined;
-  const hasUnavailableSelection = Boolean(catalog && capabilities && (
-    includesUnavailable(catalog.skills, capabilities.skills) || includesUnavailable(catalog.mcpServers, capabilities.mcpServers)
+  const hasUnavailableSelection = Boolean(catalog && selected && (roleId !== null || latest || capabilities) && (
+    includesUnavailable(catalog.skills, selected.skills) || includesUnavailable(catalog.mcpServers, selected.mcpServers)
+    || includesUnavailable(catalog.plugins ?? [], selected.plugins)
   ));
   const duplicateSkill = catalog && capabilities ? findDuplicateSkill(catalog.skills, capabilities.skills) : null;
   const customText = custom ?? catalog?.systemPrompt ?? "";
@@ -191,10 +198,14 @@ export function PersonnelCapabilities({ draft, prefix, disabled, fallback }) {
       <div className="personnel-resource-grid">
         <ResourceList title="技能" testId={prefix === "hire" ? "cap-skills" : `${prefix}-skills`} entries={draft.catalog?.skills} fallback={fallback?.skills} selected={draft.selected?.skills} disabled={disabled} onToggle={(name, checked) => draft.toggle("skills", name, checked)} />
         <ResourceList title="MCP" testId={prefix === "hire" ? "cap-mcp" : `${prefix}-mcp`} entries={draft.catalog?.mcpServers} fallback={fallback?.mcpServers} selected={draft.selected?.mcpServers} disabled={disabled} onToggle={(name, checked) => draft.toggle("mcpServers", name, checked)} />
+        {!!draft.catalog?.plugins?.length && <ResourceList title="pi 插件" testId={`${prefix}-plugins`} entries={draft.catalog.plugins}
+          selected={draft.selected?.plugins} disabled={disabled} onToggle={(name, checked) => draft.toggle("plugins", name, checked)} />}
       </div>
       {draft.hasUnavailableSelection ? (
         <p className="personnel-notice" role="status">保存能力变更前，请取消勾选已不可用的条目。</p>
       ) : null}
+      {draft.catalog?.mcpServers.some((entry) => entry.setup && draft.selected?.mcpServers.includes(entry.name)) &&
+        <p className="personnel-notice" role="status">已选 MCP 有待补齐的授权或凭据，可在学院配置或取消选用。</p>}
       {draft.duplicateSkill ? (
         <p className="personnel-notice" role="status">技能「{draft.duplicateSkill}」有多个来源，请保留其中一个。</p>
       ) : null}
@@ -228,7 +239,7 @@ function ResourceList({ title, testId, entries, fallback, selected, disabled, on
                 <input type="checkbox" checked={checked} disabled={disabled || (entry.unavailable && !checked)} onChange={(event) => onToggle(entry.name, event.target.checked)} />
                 <span>
                   <span className="personnel-resource-name">{entry.label ?? entry.name}</span>
-                  {entry.source || entry.unavailable || entry.requiresConfirmation ? <small>{[entry.source, entry.unavailable ? "不可用" : entry.requiresConfirmation ? "外部来源" : null].filter(Boolean).join(" · ")}</small> : null}
+                  <small>{[entry.source, entry.unavailable ? "不可用" : entry.setup, entry.requiresConfirmation ? "外部来源" : null].filter(Boolean).join(" · ")}</small>
                 </span>
               </label>
             );

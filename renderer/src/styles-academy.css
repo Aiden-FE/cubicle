@@ -242,11 +242,31 @@
 .academy-confirm-details { display: grid; gap: 10px; margin: 0; padding: 12px 0; border-block: 1px solid var(--line); }
 .academy-confirm-details dt { margin-bottom: 4px; color: var(--ink-soft); font-size: 12px; }
 .academy-confirm-details dd { margin: 0; overflow-wrap: anywhere; }
-.academy-assignments { display: grid; gap: 8px; min-width: 0; margin: 0; padding: 8px 12px 12px; border: 1px solid var(--line); border-radius: var(--radius-md); }
-.academy-assignments legend { padding: 0 4px; font-weight: 650; }
-.academy-modal-body .academy-assignment { grid-template-columns: minmax(0, 1fr) minmax(7rem, 45%); align-items: center; gap: 8px; }
-.academy-assignment span { min-width: 0; overflow-wrap: anywhere; }
-.academy-assignment small { display: block; margin-top: 2px; color: var(--ink-soft); font-size: 12px; }
+.academy-role-resources { display: grid; gap: 8px; }
+.academy-role-summary { padding: 8px 12px; border: 1px solid var(--line); border-radius: var(--radius-md); }
+.academy-role-summary header, .academy-picker header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; }
+.academy-role-summary header > div { display: flex; flex-wrap: wrap; gap: 6px; }
+.academy-role-summary h3, .academy-picker h3 { margin: 0; font-size: 14px; }
+.academy-role-summary h3 span, .academy-picker h3 span { color: var(--ink-soft); font-weight: 400; font-size: 12px; }
+.academy-role-summary ul { margin: 8px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; list-style: none; }
+.academy-role-summary li { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 4px 8px; border-radius: 6px; background: var(--paper); font-size: 12px; }
+.academy-modal.academy-modal-wide { width: min(880px, calc(100vw - 32px)); }
+.academy-picker { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); min-height: 0; overflow: auto; }
+.academy-picker section { min-width: 0; padding: 16px; }
+.academy-picker section + section { border-left: 1px solid var(--line); }
+.academy-picker-filters { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+.academy-picker-filters input { flex: 1 1 9rem; }
+.academy-picker-filters select { width: auto; max-width: 100%; }
+.academy-picker ul { margin: 8px 0 0; list-style: none; padding: 2px; max-height: min(420px, 46vh); overflow: auto; }
+.academy-picker li { padding: 8px 2px; font-size: 13px; overflow-wrap: anywhere; border-bottom: 1px solid var(--line); }
+.academy-picker li label { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+.academy-picker li small { display: block; color: var(--warn); }
+.academy-picker-choice { display: grid; grid-template-columns: minmax(0, 1fr) minmax(5rem, 32%) auto; gap: 6px; align-items: center; }
+@media (max-width: 600px) {
+  .academy-picker { grid-template-columns: minmax(0, 1fr); }
+  .academy-picker section + section { border-left: 0; border-top: 1px solid var(--line); }
+  .academy-picker ul { max-height: 23vh; }
+}
 
 .academy-modal-body summary { cursor: pointer; font-weight: 600; }
 .academy-local-import { display: grid; gap: 8px; justify-items: start; border-top: 1px solid var(--line); padding-top: 16px; }
@@ -277,6 +297,31 @@
 .academy-directory li > div:first-child { flex: 1; min-width: 9rem; overflow-wrap: anywhere; }
 .academy-directory h2 { margin: 0; font-size: 16px; }
 .academy-directory li p { margin: 4px 0 0; color: var(--ink-soft); font-size: 13px; }
+
+.academy-mcp-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0 8px; }
+.academy-mcp-actions input { flex: 1 1 12rem; }
+.academy-mcp .academy-limit { margin-bottom: 12px; }
+.academy-mcp-fields { display: grid; min-width: 0; padding: 0; border: 0; margin: 0; gap: 12px; }
+.academy-mcp-fields[hidden] { display: none; }
+.academy-mcp-endpoint { display: grid; gap: 4px; overflow-wrap: anywhere; }
+.academy-mcp-endpoint code { padding: 8px; border-radius: 6px; background: var(--paper); }
+.academy-mcp-endpoint small, .academy-mcp-binding small, .academy-mcp-tools small { display: block; color: var(--ink-soft); }
+.academy-mcp-preview { display: grid; min-width: 0; gap: 8px; padding: 12px; border: 1px solid var(--line); border-radius: var(--radius-md); }
+.academy-mcp-binding { display: flex; gap: 8px; justify-content: space-between; align-items: center; padding: 6px 0; overflow-wrap: anywhere; }
+.academy-mcp-tools { list-style: none; margin: 0; padding: 0; max-height: 180px; overflow: auto; }
+.academy-mcp-tools li { padding: 6px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.academy-modal-body .academy-check-row { display: flex; gap: 8px; align-items: center; }
+.academy-role-summary .academy-mcp-grant-tools { display: grid; max-height: 280px; overflow: auto; }
+.academy-mcp-grant-tools small { display: block; color: var(--ink-soft); white-space: normal; }
+.academy-lifecycle-refs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.academy-lifecycle-refs section { padding: 12px; border: 1px solid var(--line); border-radius: var(--radius-md); }
+.academy-lifecycle-refs h3 { margin: 0 0 8px; font-size: 14px; }
+.academy-lifecycle-refs label { margin-bottom: 6px; }
+.academy-lifecycle-refs small { display: block; color: var(--ink-soft); }
+.academy-role-package-choices { display: grid; gap: 10px; }
+.academy-package-resource { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--line); }
+.academy-package-resource h4 { margin: 0 0 4px; }
+.academy-package-text { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 160px; overflow: auto; font: inherit; background: var(--paper); padding: 8px; }
 
 @media (max-width: 800px) {
   .academy-header { gap: 8px 16px; padding: 14px 16px 0; }

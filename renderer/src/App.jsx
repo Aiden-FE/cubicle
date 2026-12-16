@@ -377,7 +377,8 @@ export function App() {
         />
       ) : null}
       {dutyOpen ? <WorkClockPanel snapshot={snapshot} onClose={() => setDutyOpen(false)} /> : null}
-      {academyOpen ? <AcademyPanel onClose={() => setAcademyOpen(false)} /> : null}
+      {academyOpen ? <AcademyPanel company={snapshot?.companies.find(({ id }) => id === snapshot.activeCompanyId)}
+        onClose={() => setAcademyOpen(false)} /> : null}
       {/* 右缘任务把手：徽标 = 活跃工单数（进行中+待验收），拉开三段
           进行中 / 待验收 / 档案（done+failed）。 */}
       <button
