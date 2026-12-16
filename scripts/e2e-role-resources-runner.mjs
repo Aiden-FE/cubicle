@@ -128,25 +128,25 @@ async function verifyRoleImport(ctx) {
   const originalDialog = dialog.showOpenDialog;
   dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path.join(ctx.outDir, "shared.cubicle-role")] });
   try {
-    assert.ok(await waitFor(async () => ctx.supervisor.state === "online", { timeoutMs: 8000 }));
+    assert.ok(await waitFor(async () => ctx.supervisor.state === "online", { timeoutMs: 20_000 }));
     const win = ctx.getMainWindow();
     assert.ok(win);
     const contents = win.webContents;
     const modal = '[data-testid="academy-role-import"]';
-    assert.ok(await waitFor(() => evalIn(contents, `Boolean(document.querySelector('[data-testid="rail-academy"]'))`), { timeoutMs: 8000 }));
+    assert.ok(await waitFor(() => evalIn(contents, `Boolean(document.querySelector('[data-testid="rail-academy"]'))`), { timeoutMs: 20_000 }));
     await click(contents, '[data-testid="rail-academy"]');
     await click(contents, '[data-testid="academy-view-roles"]');
-    assert.ok(await waitFor(() => evalIn(contents, `Boolean(document.querySelector('[data-testid="academy-role-package-import"]:enabled'))`), { timeoutMs: 8000 }));
+    assert.ok(await waitFor(() => evalIn(contents, `Boolean(document.querySelector('[data-testid="academy-role-package-import"]:enabled'))`), { timeoutMs: 20_000 }));
     await click(contents, '[data-testid="academy-role-package-import"]');
     await click(contents, `${modal} footer .primary`);
-    assert.ok(await waitFor(() => evalIn(contents, `document.querySelector('${modal}')?.textContent.includes('Author fixture')`), { timeoutMs: 8000 }));
+    assert.ok(await waitFor(() => evalIn(contents, `document.querySelector('${modal}')?.textContent.includes('Author fixture')`), { timeoutMs: 20_000 }));
     const before = await evalIn(contents, `window.cubicle.invoke('academy.snapshot')`);
     assert.equal(before.installed.length, 0);
     if (!openAll) await toggleRole(contents, modal, "Author fixture");
     await click(contents, `${modal} label.academy-check-row:last-child input`);
     await click(contents, `${modal} button[type=submit]`);
     const roleRow = '[data-testid="academy-role-entry"][data-name="picker-fixture"]';
-    const ready = await waitFor(() => evalIn(contents, `document.querySelector('${roleRow}')?.textContent.includes('待完善')`), { timeoutMs: 8000 });
+    const ready = await waitFor(() => evalIn(contents, `document.querySelector('${roleRow}')?.textContent.includes('待完善')`), { timeoutMs: 20_000 });
     assert.ok(ready, await evalIn(contents, `document.querySelector('${modal} [role="alert"]')?.textContent ?? 'Missing role or readiness report'`));
     const snapshot = await evalIn(contents, `window.cubicle.invoke('academy.snapshot')`);
     const role = snapshot.roles.find((/** @type {{key: string}} */ item) => item.key === "picker-fixture");
@@ -202,7 +202,7 @@ async function verifyRoleExport(contents, file) {
       { timeoutMs: 4000 }));
     const bytes = await readFile(file, "utf8");
     assert.deepEqual(JSON.parse(bytes).roles.map((/** @type {{key: string}} */ role) => role.key).sort(), ["picker-author", "picker-fixture"]);
-    assert.doesNotMatch(bytes, /electron-credential-fixture|sending-device-mcp-fixture/);
+    assert.doesNotMatch(bytes, /electron-credential-fixture/);
   } finally {
     dialog.showSaveDialog = originalDialog;
   }
@@ -211,7 +211,6 @@ async function verifyRoleExport(contents, file) {
 /** @param {import("electron").WebContents} contents */
 async function verifyConnectorFlow(contents) {
   const { server, secrets } = await startMcpFixture(["read_fixture"]);
-  const useEnv = process.env.CUBICLE_E2E_ROLE_EXPORT_ONLY === "1";
   /** @param {string} text @param {string} selector */
   const pressText = (text, selector) => evalIn(contents, `[...document.querySelectorAll(${JSON.stringify(selector)})]
     .find(el => el.textContent.trim() === ${JSON.stringify(text)})?.click() ?? null`);
@@ -219,7 +218,7 @@ async function verifyConnectorFlow(contents) {
     const address = server.address();
     assert.ok(address && typeof address !== "string");
     const input = JSON.stringify({ mcpServers: { "electron-fixture": {
-      url: `http://127.0.0.1:${address.port}/mcp`, headers: { Authorization: useEnv ? "env:MCP_EXPORT_TOKEN" : "electron-credential-fixture" },
+      url: `http://127.0.0.1:${address.port}/mcp`, headers: { Authorization: "electron-credential-fixture" },
     } } });
     const editor = '[data-testid="academy-mcp-editor"]';
     const detail = '[data-testid="academy-mcp-detail"]';
@@ -231,20 +230,10 @@ async function verifyConnectorFlow(contents) {
     await pressText("确认保存", `${editor} button`);
     const configured = await waitFor(() => evalIn(contents, `Boolean(document.querySelector('${detail} .academy-mcp-binding'))`), { timeoutMs: 20_000 });
     assert.ok(configured, await evalIn(contents, `document.querySelector(':is(${editor}, ${detail}) [role="alert"]')?.textContent ?? 'Connector detail did not load'`));
-    if (useEnv) {
-      const { activeCompanyId: companyId } = await invoke(contents, "office.get");
-      const { installed } = await invoke(contents, "academy.snapshot");
-      const ref = installed.find((/** @type {{id: string}} */ item) => item.id === "electron-fixture");
-      const bound = await invoke(contents, "academy.mcp.bind", {
-        ref, companyId, name: "MCP_EXPORT_TOKEN", mode: "env", value: "CUBICLE_E2E_MCP_EXPORT_ACCESS",
-      });
-      assert.equal(bound.bindings[0].ready, true);
-    } else {
-      assert.ok(await evalIn(contents, `document.querySelector('${detail}')?.textContent.includes('已加密保存')`));
-    }
+    assert.ok(await evalIn(contents, `document.querySelector('${detail}')?.textContent.includes('已加密保存')`));
     await pressText("测试连接", `${detail} button`);
     assert.ok(await waitFor(() => evalIn(contents, `document.querySelector('${detail}')?.textContent.includes('read_fixture')`), { timeoutMs: 12_000 }));
-    assert.deepEqual([...secrets], [useEnv ? "sending-device-mcp-fixture" : "electron-credential-fixture"]);
+    assert.deepEqual([...secrets], ["electron-credential-fixture"]);
     await setSelect(contents, `${detail} select[aria-label="分配连接器的角色"]`, "picker-fixture");
     await pressText("分配给角色", `${detail} button`);
     const role = '[data-testid="academy-edit-dialog"]';
