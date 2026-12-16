@@ -53,6 +53,8 @@ async function launch(phase, dataDir, selection) {
     CUBICLE_E2E_PHASE: phase,
     CUBICLE_E2E_ROLE_SELECTION: selection ?? "",
     CUBICLE_E2E_MCP_ACCESS: "receiving-device-mcp-fixture",
+    CUBICLE_E2E_MCP_EXPORT_ACCESS: "sending-device-mcp-fixture",
+    CUBICLE_E2E_ROLE_EXPORT_ONLY: mode === "--export" ? "1" : "0",
     CUBICLE_E2E_RUNNER: "scripts/e2e-role-resources-runner.mjs",
   });
   const code = await new Promise((resolve, reject) => {

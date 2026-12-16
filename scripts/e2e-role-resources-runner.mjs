@@ -105,7 +105,7 @@ export async function runE2E(ctx) {
     await press(`${byId("academy-edit-dialog")} .academy-close`);
     await open("academy-view-mcp");
     await verifyConnectorFlow(contents);
-    add("An imported MCP uses encrypted credentials and reports saved role grants", true);
+    add("An imported MCP authenticates and reports saved role grants", true);
     add("A referenced MCP cannot be deleted and can be archived and restored", true);
     await open("academy-view-roles");
     await seedSecondRole(contents);
@@ -202,7 +202,7 @@ async function verifyRoleExport(contents, file) {
       { timeoutMs: 4000 }));
     const bytes = await readFile(file, "utf8");
     assert.deepEqual(JSON.parse(bytes).roles.map((/** @type {{key: string}} */ role) => role.key).sort(), ["picker-author", "picker-fixture"]);
-    assert.doesNotMatch(bytes, /electron-credential-fixture/);
+    assert.doesNotMatch(bytes, /electron-credential-fixture|sending-device-mcp-fixture/);
   } finally {
     dialog.showSaveDialog = originalDialog;
   }
@@ -211,6 +211,7 @@ async function verifyRoleExport(contents, file) {
 /** @param {import("electron").WebContents} contents */
 async function verifyConnectorFlow(contents) {
   const { server, secrets } = await startMcpFixture(["read_fixture"]);
+  const useEnv = process.env.CUBICLE_E2E_ROLE_EXPORT_ONLY === "1";
   /** @param {string} text @param {string} selector */
   const pressText = (text, selector) => evalIn(contents, `[...document.querySelectorAll(${JSON.stringify(selector)})]
     .find(el => el.textContent.trim() === ${JSON.stringify(text)})?.click() ?? null`);
@@ -218,7 +219,7 @@ async function verifyConnectorFlow(contents) {
     const address = server.address();
     assert.ok(address && typeof address !== "string");
     const input = JSON.stringify({ mcpServers: { "electron-fixture": {
-      url: `http://127.0.0.1:${address.port}/mcp`, headers: { Authorization: "electron-credential-fixture" },
+      url: `http://127.0.0.1:${address.port}/mcp`, headers: { Authorization: useEnv ? "env:MCP_EXPORT_TOKEN" : "electron-credential-fixture" },
     } } });
     const editor = '[data-testid="academy-mcp-editor"]';
     const detail = '[data-testid="academy-mcp-detail"]';
@@ -228,11 +229,22 @@ async function verifyConnectorFlow(contents) {
     assert.ok(await waitFor(() => evalIn(contents, `document.querySelector('${editor} .academy-mcp-preview')?.textContent.includes('凭据引用')`), { timeoutMs: 4000 }));
     assert.equal(secrets.size, 0);
     await pressText("确认保存", `${editor} button`);
-    const bound = await waitFor(() => evalIn(contents, `document.querySelector('${detail}')?.textContent.includes('已加密保存')`), { timeoutMs: 4000 });
-    assert.ok(bound, await evalIn(contents, `document.querySelector(':is(${editor}, ${detail}) [role="alert"]')?.textContent ?? 'Credential status missing'`));
+    const configured = await waitFor(() => evalIn(contents, `Boolean(document.querySelector('${detail} .academy-mcp-binding'))`), { timeoutMs: 20_000 });
+    assert.ok(configured, await evalIn(contents, `document.querySelector(':is(${editor}, ${detail}) [role="alert"]')?.textContent ?? 'Connector detail did not load'`));
+    if (useEnv) {
+      const { activeCompanyId: companyId } = await invoke(contents, "office.get");
+      const { installed } = await invoke(contents, "academy.snapshot");
+      const ref = installed.find((/** @type {{id: string}} */ item) => item.id === "electron-fixture");
+      const bound = await invoke(contents, "academy.mcp.bind", {
+        ref, companyId, name: "MCP_EXPORT_TOKEN", mode: "env", value: "CUBICLE_E2E_MCP_EXPORT_ACCESS",
+      });
+      assert.equal(bound.bindings[0].ready, true);
+    } else {
+      assert.ok(await evalIn(contents, `document.querySelector('${detail}')?.textContent.includes('已加密保存')`));
+    }
     await pressText("测试连接", `${detail} button`);
     assert.ok(await waitFor(() => evalIn(contents, `document.querySelector('${detail}')?.textContent.includes('read_fixture')`), { timeoutMs: 12_000 }));
-    assert.deepEqual([...secrets], ["electron-credential-fixture"]);
+    assert.deepEqual([...secrets], [useEnv ? "sending-device-mcp-fixture" : "electron-credential-fixture"]);
     await setSelect(contents, `${detail} select[aria-label="分配连接器的角色"]`, "picker-fixture");
     await pressText("分配给角色", `${detail} button`);
     const role = '[data-testid="academy-edit-dialog"]';
