@@ -39,6 +39,10 @@ test("version upgrades and removals distinguish role, employee and running refer
   assert.equal((await academy.assemble({ employee: store.employeeById(two.id) ?? two }))?.mcpConnectors?.[0].ref.version, "1.0.0");
   academy.lifecycle.apply({ ref: first, action: "archive", confirmed: true });
   assert.equal((await academy.snapshot()).installed.find(({ version }) => version === "1.0.0")?.archived, true);
+  const current = store.employeeById(two.id)?.roleSnapshot.capabilities;
+  const assigned = (await academy.employeeCatalog(rosterRole, current)).mcpServers;
+  assert.equal(assigned.find((item) => item.selected)?.ref.version, "1.0.0");
+  assert.equal((await academy.employeeCatalog(rosterRole)).mcpServers.some(({ ref }) => ref.version === "1.0.0"), false);
   await assert.rejects(academy.saveRole({ key: "another-fixture", name: "Another", resources: [first] }), { code: "academy_resource_archived" });
   assert.throws(() => academy.lifecycle.apply({ ref: first, action: "delete", confirmed: true }), { code: "academy_resource_in_use" });
   academy.lifecycle.apply({ ref: first, action: "unbind", employeeIds: [two.id], confirmed: true });

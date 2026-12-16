@@ -32,11 +32,13 @@ export function readInstalledEntry(value) {
   const description = text(raw.description, 2000)?.trim();
   const url = text(raw.url, 4096);
   const origin = raw.origin;
+  const credentialScope = ref.kind === "mcp" && typeof raw.credentialScope === "string" && /^[a-f0-9]{32}$/.test(raw.credentialScope)
+    ? raw.credentialScope : undefined;
   if (ref.kind === "mcp" && origin === "manual" && url === "cubicle:mcp" && name && description !== undefined) {
-    return { ...ref, name, description, url, origin };
+    return { ...ref, name, description, url, origin, ...(credentialScope ? { credentialScope } : {}) };
   }
   if ((ref.kind === "skill" || ref.kind === "mcp") && origin === "package" && url === "cubicle:role-package" && name && description !== undefined) {
-    return { ...ref, name, description, url, origin };
+    return { ...ref, name, description, url, origin, ...(credentialScope ? { credentialScope } : {}) };
   }
   if (ref.kind !== "skill" || !ref.id.startsWith("import-") || !name || !description || !url
     || !(origin === "github" && /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/tree\/[a-f0-9]{40}(?:\/|$)/.test(url)
@@ -149,11 +151,17 @@ export function createLocalAcademy(dataDir) {
     return entry;
   }
 
-  /** @param {ResourceRef} ref @param {boolean} [verifyFiles] */
-  function read(ref, verifyFiles = false) {
+  /** @param {ResourceRef} ref */
+  function requireEntry(ref) {
     const entry = entryAt(ref);
     if (!entry) throw appError("academy_resource_unavailable", `学院资源尚未安装：${resourceKey(ref)}`);
     if (entry.sha256 !== ref.sha256) throw appError("academy_version_conflict", `已安装资源的版本哈希不符：${resourceKey(ref)}`);
+    return entry;
+  }
+
+  /** @param {ResourceRef} ref @param {boolean} [verifyFiles] */
+  function read(ref, verifyFiles = false) {
+    const entry = requireEntry(ref);
     const dir = location(ref);
     const raw = optionalFile(path.join(dir, "artifact.json"), ARTIFACT_LIMIT);
     if (!raw || hash(raw) !== ref.sha256) throw appError("academy_hash_mismatch", `本地学院资源校验失败：${resourceKey(ref)}`);
@@ -212,7 +220,7 @@ export function createLocalAcademy(dataDir) {
 
   /** @param {ResourceRef} ref */
   function remove(ref) {
-    read(ref);
+    requireEntry(ref);
     const dir = location(ref);
     const trash = fs.mkdtempSync(path.join(path.dirname(dir), ".removed-"));
     try {
@@ -233,6 +241,6 @@ export function createLocalAcademy(dataDir) {
     writeState("archives.json", [...archives]);
   }
 
-  return { stateFile, writeState, entryAt, read, publish, list, remove, setArchived,
+  return { stateFile, writeState, entryAt, requireEntry, read, publish, list, remove, setArchived,
     archivedKeys, refKey, isArchived: (/** @type {ResourceRef} */ ref) => archivedKeys().has(refKey(ref)) };
 }

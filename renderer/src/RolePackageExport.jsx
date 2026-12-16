@@ -4,6 +4,7 @@ import { errorText } from "./AcademyModal.jsx";
 
 /** @typedef {import("./AcademyPanel.jsx").AcademyRole} AcademyRole */
 /** @typedef {{roles: {key: string, name: string, count: number}[], resourceCount: number,
+ *   contents: {name: string, persona: string, resources: string[]}[],
  *   findings: {id: string, label: string, kind: "secret" | "path" | "internal"}[]}} ExportPreview */
 const riskLabels = { secret: "疑似密钥或敏感配置", path: "本机路径", internal: "内部地址" };
 
@@ -52,6 +53,12 @@ export function RolePackageExport({ roles, onClose, onSaved }) {
       </section> : <>
         <p>{preview.roles.map(({ name }) => name).join("、")} · {preview.resourceCount} 项不同资源</p>
         <p className="academy-limit">预检可能遗漏敏感信息，请在分享前检查提示词、技能附件和连接器配置。</p>
+        {!!preview.contents.length && <details><summary>查看将分享的角色和资源</summary>
+          {preview.contents.map(({ name, persona, resources }, index) => <section className="academy-package-resource" key={index}>
+            <strong>{name}</strong>{persona && <pre className="academy-package-text">{persona}</pre>}
+            {!!resources.length && <p>资源 {resources.join("、")}</p>}
+          </section>)}
+        </details>}
         {preview.findings.map(({ id, kind, label }) => <section className="academy-mcp-preview" key={id}>
           <strong>{label} · {riskLabels[kind]}</strong>
           <label className="academy-check-row">

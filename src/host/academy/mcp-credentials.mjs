@@ -85,15 +85,15 @@ export function createMcpCredentials(local, keySource, env) {
     });
   }
 
-  /** @param {number} companyId @param {string} connectorId @param {McpServer} server */
-  function resolve(companyId, connectorId, server) {
+  /** @param {number} companyId @param {string} connectorId @param {McpServer} server @param {string} [label] */
+  function resolve(companyId, connectorId, server, label = connectorId) {
     const state = read();
     /** @param {Record<string, string> | undefined} entries */
     function resolveMap(entries) {
       return Object.fromEntries(Object.entries(entries ?? {}).map(([field, ref]) => {
         const name = ref.slice(4);
         const value = get(state, bindingKey(companyId, connectorId, name));
-        if (!value) throw appError("academy_mcp_env_missing", `请为当前公司绑定 ${connectorId} 所需的凭据 ${name}。`);
+        if (!value) throw appError("academy_mcp_env_missing", `请为当前公司绑定 ${label} 所需的凭据 ${name}。`);
         return [field, value];
       }));
     }

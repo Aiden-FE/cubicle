@@ -2,6 +2,7 @@ import { appError } from "../../shared/apperror.mjs";
 import { hash, identifier, readMcpServer, readRef, record, resourceKey, text } from "./catalog.mjs";
 import { connectMcp, mcpConnectionError } from "./mcp-client.mjs";
 import { createMcpCredentials, credentialNames } from "./mcp-credentials.mjs";
+import { MCP_PATH_PLACEHOLDER, UNCONFIGURED_MCP_URL } from "./role-package-format.mjs";
 
 /** @typedef {ReturnType<import("./local-resources.mjs").createLocalAcademy>} LocalAcademy */
 /** @typedef {import("./catalog.mjs").CatalogEntry} CatalogEntry */
@@ -12,6 +13,9 @@ import { createMcpCredentials, credentialNames } from "./mcp-credentials.mjs";
 const toolsFile = "mcp-tools.json";
 const envRef = /^env:([A-Za-z_][A-Za-z0-9_]{0,127})$/;
 const variableInterpolation = /^\$\{([A-Za-z_][A-Za-z0-9_]{0,127})\}$/;
+
+/** @param {{id: string, credentialScope?: string}} entry */
+const credentialId = ({ id, credentialScope }) => credentialScope ? `${id}:${credentialScope}` : id;
 
 /** @param {import("@earendil-works/pi-mcp").McpClient} client @param {AbortSignal} [signal] */
 export async function listMcpTools(client, signal) {
@@ -93,12 +97,13 @@ export function createMcpConnectors(local, { key, env = process.env } = {}) {
           if (reference) return [key, `env:${reference[1]}`];
           // Stable per field so a new connector version can reuse the company's binding.
           const refName = `MCP_${key.replace(/[^a-z0-9_]/gi, "_").slice(0, 72).toUpperCase()}_${hash(key).slice(0, 8)}`;
-          secrets.push({ connectorId: id, name: refName, mode: "local", value });
+          secrets.push({ connectorId: credentialId({ id, credentialScope: base?.entry.credentialScope }), name: refName, mode: "local", value });
           return [key, `env:${refName}`];
         }));
         const server = readMcpServer({ ...config, transport, [field]: refs });
         const bytes = Buffer.from(JSON.stringify({ schemaVersion: 1, kind: "mcp", id, version, server }));
-        const entry = /** @type {const} */ ({ kind: "mcp", id, version, sha256: hash(bytes), name, description, origin: "manual", url: "cubicle:mcp" });
+        const entry = /** @type {const} */ ({ kind: "mcp", id, version, sha256: hash(bytes), name, description, origin: "manual", url: "cubicle:mcp",
+          ...(base?.entry.credentialScope ? { credentialScope: base.entry.credentialScope } : {}) });
         readRef(entry);
         return { label, entry, server, secrets, bytes };
       } catch (error) {
@@ -155,26 +160,30 @@ export function createMcpConnectors(local, { key, env = process.env } = {}) {
     const { entry, server, ref } = readConnector(input);
     return {
       entry, server, tools: discovered(ref, companyId), canEncrypt: credentials.canEncrypt,
-      bindings: credentials.inspect(companyId, ref.id, server),
+      bindings: credentials.inspect(companyId, credentialId(entry), server),
     };
   }
 
   /** @param {unknown} input @param {number} companyId @param {unknown} patch */
   function bind(input, companyId, patch) {
-    const { ref, server } = readConnector(input);
+    const { entry, ref, server } = readConnector(input);
     const change = record(patch);
     const { mode, name, value } = change ?? {};
     if ((mode !== "env" && mode !== "local" && mode !== "clear") || typeof name !== "string" || !credentialNames(server).includes(name)) {
       throw appError("academy_mcp_credential_invalid", "请选择连接器所需的凭据。");
     }
-    credentials.set(companyId, [{ connectorId: ref.id, name, mode, value }]);
+    credentials.set(companyId, [{ connectorId: credentialId(entry), name, mode, value }]);
     return inspect(ref, companyId);
   }
 
   /** @param {unknown} input @param {number} companyId */
   function resolve(input, companyId) {
-    const { ref, server } = readConnector(input);
-    return credentials.resolve(companyId, ref.id, server);
+    const { entry, server } = readConnector(input);
+    if (server.transport === "http" ? server.url === UNCONFIGURED_MCP_URL
+      : [server.command, ...server.args].some((value) => MCP_PATH_PLACEHOLDER.test(value))) {
+      throw appError("academy_mcp_setup_required", "请在学院编辑连接器，补齐本机路径或地址。");
+    }
+    return credentials.resolve(companyId, credentialId(entry), server, entry.name);
   }
 
   /** @param {unknown} input @param {number} companyId */

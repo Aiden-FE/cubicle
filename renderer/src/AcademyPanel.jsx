@@ -6,6 +6,7 @@ import { SkillImport } from "./SkillImport.jsx";
 import { AcademyMcp } from "./AcademyMcp.jsx";
 import { ResourceLifecycle } from "./ResourceLifecycle.jsx";
 import { RolePackageExport } from "./RolePackageExport.jsx";
+import { RolePackageImport, RoleSetup } from "./RolePackageImport.jsx";
 import "./styles-academy.css";
 
 /**
@@ -51,6 +52,10 @@ export function AcademyPanel({ onClose, company }) {
   const [detail, setDetail] = useState(/** @type {ResourceEntry | null} */ (null));
   const [managed, setManaged] = useState(/** @type {{ entry: ResourceEntry, replacement?: ResourceEntry } | null} */ (null));
   const [exporting, setExporting] = useState(false);
+  const [importingRoles, setImportingRoles] = useState(false);
+  const [setupKey, setSetupKey] = useState(/** @type {string | null} */ (null));
+  const [repairConnector, setRepairConnector] = useState(/** @type {ResourceEntry | null} */ (null));
+  const [readiness, setReadiness] = useState(/** @type {Record<string, import("./RolePackageImport.jsx").SetupIssue[]>} */ ({}));
   const [importing, setImporting] = useState(false);
   const [modal, setModal] = useState(/** @type {ModalState | null} */ (null));
   const [notice, setNotice] = useState("");
@@ -107,6 +112,17 @@ export function AcademyPanel({ onClose, company }) {
   const roles = [...rolesByKey.values()];
   const connectors = snapshot?.installed.filter(({ kind }) => kind === "mcp") ?? [];
   const counts = { installed: snapshot?.installed.length, roles: roles.length, mcp: connectors.length };
+  useEffect(() => {
+    let active = true;
+    const keys = snapshot?.roles.map(({ key }) => key);
+    if (view !== "roles" || !company || !keys?.length) return;
+    window.cubicle.invoke("academy.rolePackage.readiness", { keys, companyId: company.id }).then(
+      (data) => { if (active) setReadiness(/** @type {typeof readiness} */ (data)); },
+      (cause) => { if (active) setLoadError(errorText(cause)); },
+    );
+    return () => { active = false; };
+  }, [snapshot, view, company?.id]);
+  const setupRole = roles.find(({ key }) => key === setupKey);
 
   /** @param {ModalState} next */
   function openModal(next) {
@@ -150,7 +166,9 @@ export function AcademyPanel({ onClose, company }) {
         </nav>
         <div className="academy-actions">
           {view === "roles" ? (<>
-            <button type="button" className="academy-button" disabled={!snapshot?.roles.length}
+            <button type="button" className="academy-button" disabled={!snapshot || !company}
+              data-testid="academy-role-package-import" onClick={() => setImportingRoles(true)}>导入角色包</button>
+            <button type="button" className="academy-button" disabled={!snapshot || !roles.length}
               data-testid="academy-role-package-export" onClick={() => setExporting(true)}>导出角色包</button>
             <button type="button" className="academy-button primary" data-testid="academy-add-roles" disabled={!snapshot}
               onClick={() => openModal({ kind: "edit", role: null })}>新建角色</button>
@@ -186,6 +204,8 @@ export function AcademyPanel({ onClose, company }) {
                     {role.tagline && <p>{role.tagline}</p>}
                     <p>{role.resources.length} 项已分配资源{role.role ? ` · 模板 ${role.role.id} ${role.role.version}` : ""}</p>
                   </div>
+                  {!!readiness[role.key]?.length && <button type="button" className="academy-button" data-testid="academy-role-needs-setup"
+                    onClick={() => setSetupKey(role.key)}>待完善 · {readiness[role.key].length}</button>}
                   <button type="button" className="academy-button" data-testid="academy-role-edit"
                     onClick={() => openModal({ kind: "edit", role })}>编辑角色</button>
                 </li>
@@ -196,7 +216,8 @@ export function AcademyPanel({ onClose, company }) {
       )}
 
       {snapshot && view === "mcp" && (
-        <AcademyMcp key={company?.id} entries={connectors} company={company} roles={roles}
+        <AcademyMcp key={`${company?.id}:${repairConnector?.key ?? ""}`} entries={connectors} company={company} roles={roles}
+          initialSelection={repairConnector}
           onAssign={(assign, role) => openModal({ kind: "edit", role, assign })}
           onManage={(entry, replacement) => setManaged({ entry, replacement })}
           onSaved={setSnapshot} onBrowse={() => setView("catalog")} />
@@ -213,8 +234,25 @@ export function AcademyPanel({ onClose, company }) {
         onManage={(entry) => { setDetail(null); setManaged({ entry }); }} />}
       {managed && snapshot && <ResourceLifecycle {...managed} installed={snapshot.installed}
         onClose={() => setManaged(null)} onChange={(next) => { setSnapshot(next); setManaged(null); setNotice("资源管理操作已完成。"); }} />}
-      {exporting && snapshot && <RolePackageExport roles={snapshot.roles} onClose={() => setExporting(false)}
+      {exporting && snapshot && <RolePackageExport roles={roles} onClose={() => setExporting(false)}
         onSaved={() => { setExporting(false); setNotice("角色包已导出。"); }} />}
+      {importingRoles && company && <RolePackageImport companyId={company.id} onClose={() => setImportingRoles(false)}
+        onImported={(next, imported) => {
+          setSnapshot(next); setImportingRoles(false); setNotice(`已导入 ${imported.length} 个角色。`);
+          if (imported.length === 1) setSetupKey(imported[0].key);
+        }} />}
+      {setupRole && <RoleSetup role={setupRole} issues={readiness[setupRole.key] ?? []} onClose={() => setSetupKey(null)}
+        onFix={({ ref, problem }) => {
+          setSetupKey(null);
+          if (ref.kind === "mcp") {
+            if (problem.includes("授权")) { openModal({ kind: "edit", role: setupRole }); return; }
+            setRepairConnector(connectors.find((item) => resourceVersionId(item) === resourceVersionId(ref)) ?? null);
+            setView("mcp"); return;
+          }
+          const match = snapshot?.resources.find((item) => resourceVersionId(item) === resourceVersionId(ref));
+          if (match && match.compatible) openModal({ kind: "install", entry: match });
+          else { setView("catalog"); void refresh(); }
+        }} />}
       {importing && <SkillImport onClose={() => setImporting(false)} onInstall={completeInstall} />}
       {modal && snapshot && <AcademyModal state={modal} roles={roles} installed={snapshot.installed} company={company}
         onClose={() => setModal(null)} onInstall={completeInstall} onRoleSave={completeRole} />}

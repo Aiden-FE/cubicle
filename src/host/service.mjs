@@ -7,6 +7,7 @@
  */
 import { createReply, createErrorReply, createEvent, TOPICS } from "../shared/envelope.mjs";
 import { appError } from "../shared/apperror.mjs";
+import { readRolePackageFile, stageRolePackage } from "./academy/role-package-files.mjs";
 import { readCapabilitySelection, readEmployeeTools, readSystemPrompt } from "./employee-config.mjs";
 import { draftTask, rejectPrompt, resumePrompt, taskPrompt } from "./task/playbook.mjs";
 import { randomUUID } from "node:crypto";
@@ -109,12 +110,12 @@ export function createService({ store, hostInfo, runManager, git, duty, academy,
     return { skills: [], mcpServers: [], systemPrompt: role.manifest.persona, tools: role.manifest.tools };
   }
 
-  /** @param {import("./store.mjs").RoleRow} role @param {ReturnType<typeof readCapabilitySelection>} [selection] */
-  function pinAcademy(role, selection) {
-    const pin = requireAcademy().pinRole(role, selection);
+  /** @param {import("./store.mjs").RoleRow} role @param {ReturnType<typeof readCapabilitySelection>} [selection] @param {import("./employee-config.mjs").EmployeeCapabilities} [current] */
+  function pinAcademy(role, selection, current) {
+    const pin = requireAcademy().pinRole(role, selection, current);
     const keys = (/** @type {string} */ kind) => pin.resources.filter((ref) => ref.kind === kind)
       .map((ref) => `${ref.kind}:${ref.id}@${ref.version}`);
-    return { skills: keys("skill"), mcpServers: keys("mcp"), academy: pin };
+    return { skills: keys("skill"), mcpServers: keys("mcp"), plugins: keys("plugin"), academy: pin };
   }
 
   /** 引擎运行方法共用同一道闸门：没有 run manager 就没有 run.*。 */
@@ -393,7 +394,8 @@ export function createService({ store, hostInfo, runManager, git, duty, academy,
         const employee = store.employeeById(requirePositiveId(payload, "employeeId"));
         if (!employee) throw appError("unknown_employee", "找不到该员工");
         if (!employee.role) throw appError("unknown_role", "找不到该员工的角色");
-        return { payload: await employeeCatalog(employee.role, employee.roleSnapshot.capabilities, employee.companyId) };
+        const current = record.latest === true ? undefined : employee.roleSnapshot.capabilities;
+        return { payload: await employeeCatalog(employee.role, current, employee.companyId) };
       }
       const role = store.listRoles().find((entry) => entry.id === requirePositiveId(payload, "roleId"));
       if (!role) throw appError("unknown_role", "找不到该招聘角色");
@@ -493,7 +495,7 @@ export function createService({ store, hostInfo, runManager, git, duty, academy,
       };
       if (record.refreshAcademy !== true) return commit(undefined);
       if (!existing.role) throw appError("unknown_role", "找不到该员工的角色");
-      return commit(pinAcademy(existing.role, selection));
+      return commit(pinAcademy(existing.role, selection, record.keepAcademyVersions === true ? existing.roleSnapshot.capabilities : undefined));
     },
 
     // — model library for the built-in pi runtime —
@@ -1023,9 +1025,32 @@ export function createService({ store, hostInfo, runManager, git, duty, academy,
       return { payload: requireAcademy().rolePackages.previewExport(payload) };
     },
 
-    "academy.rolePackage.exportFile"(payload) {
+    async "academy.rolePackage.exportFile"(payload) {
       const { bytes, name } = requireAcademy().rolePackages.exportFile(payload);
-      return { payload: { bytes, name } };
+      return { payload: { ...await stageRolePackage(store.dataDir, bytes), name } };
+    },
+
+    async "academy.rolePackage.previewImport"(payload) {
+      const file = /** @type {{file?: unknown}} */ (payload)?.file;
+      return { payload: requireAcademy().rolePackages.previewImport(await readRolePackageFile(file)) };
+    },
+
+    async "academy.rolePackage.import"(payload) {
+      const companyId = requirePositiveId(payload, "companyId");
+      requireCompany(companyId);
+      const academy = requireAcademy();
+      const imported = academy.rolePackages.importRoles(payload);
+      return { payload: { imported, snapshot: await academy.snapshot() },
+        event: { reason: "academy.rolePackage.import" } };
+    },
+
+    "academy.rolePackage.readiness"(payload) {
+      const companyId = requirePositiveId(payload, "companyId");
+      requireCompany(companyId);
+      const academy = requireAcademy();
+      const keys = /** @type {{keys?: unknown}} */ (payload)?.keys;
+      if (!Array.isArray(keys) || keys.length > 128 || keys.some((key) => typeof key !== "string")) throw appError("academy_role_invalid", "角色清单无效。");
+      return { payload: Object.fromEntries(keys.map((key) => [key, academy.rolePackages.readiness(key, companyId)])) };
     },
 
     async "academy.resource.change"(payload) {

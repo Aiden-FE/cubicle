@@ -136,6 +136,10 @@ contextBridge.exposeInMainWorld("cubicle", {
   exportRolePackage(input) {
     return ipcRenderer.invoke("cubicle:export-role-package", input);
   },
+  /** @returns {Promise<unknown>} */
+  pickRolePackage() {
+    return ipcRenderer.invoke("cubicle:pick-role-package");
+  },
   /** @returns {Promise<string | null>} */
   pickWorkspaceFolder() {
     return ipcRenderer.invoke("cubicle:pick-workspace-folder");

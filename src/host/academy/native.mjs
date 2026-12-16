@@ -9,6 +9,7 @@ import { createSkillImporter } from "./skill-import.mjs";
 import { createMcpConnectors } from "./mcp-connectors.mjs";
 import { createResourceLifecycle } from "./resource-lifecycle.mjs";
 import { createRolePackageExport } from "./role-package-export.mjs";
+import { createRolePackageImport } from "./role-package-import.mjs";
 
 export { ACADEMY_CATALOG_URL };
 
@@ -20,9 +21,12 @@ export function createAcademy({ dataDir, store, piVersion = "1.8.0", fetch: fetc
   const local = createLocalAcademy(dataDir);
   const importer = createSkillImporter(local, fetcher);
   const connectors = createMcpConnectors(local, { key: mcpKey, env: mcpEnv });
-  const roles = createAcademyRoles(local, piVersion, connectors);
+  const roles = createAcademyRoles(local, piVersion, connectors, store?.listRoles);
   const lifecycle = createResourceLifecycle(local, roles, store);
-  const rolePackages = createRolePackageExport(local, roles, connectors.managedValues);
+  const rolePackages = {
+    ...createRolePackageExport(local, roles, connectors.managedValues),
+    ...createRolePackageImport(local, roles, connectors, piVersion, store),
+  };
   /** @type {CatalogEntry[]} */
   let catalog = [];
   /** @type {string | null} */

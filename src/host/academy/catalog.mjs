@@ -18,7 +18,7 @@ const reserved = new Set(["constructor", "prototype", "__proto__"]);
  * @typedef {{kind: Kind, id: string, version: string, sha256: string}} ResourceRef
  * @typedef {"cli" | "runtime" | "credential" | "service" | "host"} RequirementKind
  * @typedef {{kind: RequirementKind, name: string, detail?: string}} Requirement
- * @typedef {ResourceRef & {name: string, description: string, url: string, origin?: "github" | "local" | "manual" | "package", pi?: string, requirements?: Requirement[], categories?: string[]}} CatalogEntry
+ * @typedef {ResourceRef & {name: string, description: string, url: string, origin?: "github" | "local" | "manual" | "package", pi?: string, requirements?: Requirement[], categories?: string[], credentialScope?: string}} CatalogEntry
  * @typedef {import('./neo-mcp.mjs').McpServer} McpServer
  * @typedef {{kind: 'skill', files: Record<string, string | Buffer>}} SkillArtifact
  * @typedef {{kind: 'mcp', server: McpServer}} McpArtifact

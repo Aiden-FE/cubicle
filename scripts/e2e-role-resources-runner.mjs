@@ -7,6 +7,7 @@ import { click, evalIn, setSelect, typeInto, waitFor } from "./e2e-harness.mjs";
 
 /** @param {import('./e2e-13-runner.mjs').E2EContext} ctx */
 export async function runE2E(ctx) {
+  if (ctx.phase === "verify") return verifyRoleImport(ctx);
   /** @type {{name: string, ok: boolean, detail: string}[]} */
   const checks = [];
   /** @param {string} name @param {unknown} ok @param {string} [detail] */
@@ -115,6 +116,47 @@ export async function runE2E(ctx) {
   return ok ? 0 : 1;
 }
 
+/** @param {import('./e2e-13-runner.mjs').E2EContext} ctx */
+async function verifyRoleImport(ctx) {
+  const checks = [];
+  const originalDialog = dialog.showOpenDialog;
+  dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path.join(ctx.outDir, "shared.cubicle-role")] });
+  try {
+    assert.ok(await waitFor(async () => ctx.supervisor.state === "online", { timeoutMs: 8000 }));
+    const win = ctx.getMainWindow();
+    assert.ok(win);
+    const contents = win.webContents;
+    const modal = '[data-testid="academy-role-import"]';
+    assert.ok(await waitFor(() => evalIn(contents, `Boolean(document.querySelector('[data-testid="rail-academy"]'))`), { timeoutMs: 8000 }));
+    await click(contents, '[data-testid="rail-academy"]');
+    await click(contents, '[data-testid="academy-view-roles"]');
+    assert.ok(await waitFor(() => evalIn(contents, `Boolean(document.querySelector('[data-testid="academy-role-package-import"]:enabled'))`), { timeoutMs: 8000 }));
+    await click(contents, '[data-testid="academy-role-package-import"]');
+    await click(contents, `${modal} footer .primary`);
+    assert.ok(await waitFor(() => evalIn(contents, `document.querySelector('${modal}')?.textContent.includes('Picker fixture')`), { timeoutMs: 8000 }));
+    const before = await evalIn(contents, `window.cubicle.invoke('academy.snapshot')`);
+    assert.equal(before.installed.length, 0);
+    await click(contents, `${modal} label.academy-check-row:last-child input`);
+    await click(contents, `${modal} button[type=submit]`);
+    const roleRow = '[data-testid="academy-role-entry"][data-name="picker-fixture"]';
+    const ready = await waitFor(() => evalIn(contents, `document.querySelector('${roleRow}')?.textContent.includes('待完善')`), { timeoutMs: 8000 });
+    assert.ok(ready, await evalIn(contents, `document.querySelector('${modal} [role="alert"]')?.textContent ?? 'Missing role or readiness report'`));
+    const snapshot = await evalIn(contents, `window.cubicle.invoke('academy.snapshot')`);
+    const role = snapshot.roles.find((/** @type {{key: string}} */ item) => item.key === "picker-fixture");
+    assert.equal(role.resources.length, 13);
+    assert.deepEqual(role.mcpGrants["electron-fixture"], { tools: ["read_fixture"], required: false });
+    assert.ok(await evalIn(contents, `document.querySelector('[data-testid="academy-role-setup"]')?.textContent.includes('凭据')`));
+    checks.push({ name: "An empty second Electron profile imports the role and reports missing local setup", ok: true });
+  } catch (error) {
+    checks.push({ name: "Role package import", ok: false, detail: error instanceof Error ? error.stack : String(error) });
+  } finally {
+    dialog.showOpenDialog = originalDialog;
+  }
+  const ok = checks.every((check) => check.ok);
+  await writeFile(path.join(ctx.outDir, "role-import.json"), JSON.stringify({ ok, checks }, null, 2));
+  return ok ? 0 : 1;
+}
+
 /** @param {import("electron").WebContents} contents @param {string} file */
 async function verifyRoleExport(contents, file) {
   const originalDialog = dialog.showSaveDialog;
@@ -122,6 +164,8 @@ async function verifyRoleExport(contents, file) {
   const modal = '[data-testid="academy-role-export"]';
   try {
     await click(contents, '[data-testid="academy-role-package-export"]');
+    await evalIn(contents, `[...document.querySelectorAll('${modal} label')].find(label => label.textContent.includes('Picker fixture'))
+      ?.querySelector('input').click()`);
     await click(contents, `${modal} button[type=submit]`);
     assert.ok(await waitFor(() => evalIn(contents, `document.querySelector('${modal} .academy-mcp-preview')?.textContent.includes('内部地址')`),
       { timeoutMs: 4000 }));

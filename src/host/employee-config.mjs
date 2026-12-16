@@ -21,6 +21,7 @@ export function requireEmployeeToolsSupport(engine, tools) {
  * @typedef {object} EmployeeCapabilities
  * @property {string[]} skills Selection keys; domain skills use d:<domain>/<name>.
  * @property {string[]} mcpServers
+ * @property {string[]} [plugins]
  * @property {Record<string, string>} [skillHashes] Host-resolved version pins for selected domain skills.
  * @property {import("./academy/native-roles.mjs").RolePin} [academy] Frozen local Academy resources and role settings.
  *
@@ -72,6 +73,7 @@ export function readCapabilitySelection(value) {
   return {
     skills: requireSelection(record.skills, "技能"),
     mcpServers: requireSelection(record.mcpServers, "MCP"),
+    ...(record.plugins === undefined ? {} : { plugins: requireSelection(record.plugins, "pi 插件") }),
     confirmed: record.confirmed === true,
   };
 }

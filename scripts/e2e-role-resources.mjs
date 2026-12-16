@@ -38,23 +38,29 @@ for (let index = 1; index <= 15; index++) seed("mcp", index);
 for (let index = 1; index <= 5; index++) seed("plugin", index);
 
 const electron = String(createRequire(import.meta.url)("electron"));
-const env = { ...process.env };
-delete env.ELECTRON_RUN_AS_NODE;
-Object.assign(env, {
-  CUBICLE_DATA_DIR: dataDir,
-  CUBICLE_E2E_OUT_DIR: outDir,
-  CUBICLE_E2E_PHASE: "create",
-  CUBICLE_E2E_RUNNER: "scripts/e2e-role-resources-runner.mjs",
-});
-const code = await new Promise((resolve, reject) => {
-  const child = spawn(electron, ["--no-sandbox", path.join(root, "src/main/index.mjs"), "--cubicle-e2e"], {
-    cwd: root, env, stdio: "inherit", windowsHide: true,
+/** @param {"create"|"verify"} phase @param {string} dataDir */
+async function launch(phase, dataDir) {
+  const env = { ...process.env };
+  delete env.ELECTRON_RUN_AS_NODE;
+  Object.assign(env, {
+    CUBICLE_DATA_DIR: dataDir,
+    CUBICLE_E2E_OUT_DIR: outDir,
+    CUBICLE_E2E_PHASE: phase,
+    CUBICLE_E2E_RUNNER: "scripts/e2e-role-resources-runner.mjs",
   });
-  const timer = setTimeout(() => child.kill(), 90_000);
-  child.once("error", (error) => { clearTimeout(timer); reject(error); });
-  child.once("exit", (exitCode) => { clearTimeout(timer); resolve(exitCode); });
-});
-const evidence = path.join(outDir, "role-resources.json");
-console.log(evidence);
-const passed = printChecks("Role resource picker", await readJson(evidence));
-assert.ok(code === 0 && passed, `Electron exited ${code}`);
+  const code = await new Promise((resolve, reject) => {
+    const sandboxFlags = process.platform === "win32" ? ["--no-sandbox"] : [];
+    const child = spawn(electron, [...sandboxFlags, path.join(root, "src/main/index.mjs"), "--cubicle-e2e"], {
+      cwd: root, env, stdio: "inherit", windowsHide: true,
+    });
+    const timer = setTimeout(() => child.kill(), 90_000);
+    child.once("error", (error) => { clearTimeout(timer); reject(error); });
+    child.once("exit", (exitCode) => { clearTimeout(timer); resolve(exitCode); });
+  });
+  const evidence = path.join(outDir, phase === "create" ? "role-resources.json" : "role-import.json");
+  console.log(evidence);
+  const passed = printChecks(phase, await readJson(evidence));
+  assert.ok(code === 0 && passed, `Electron exited ${code} during ${phase}`);
+}
+await launch("create", dataDir);
+await launch("verify", path.join(outDir, "receiver"));

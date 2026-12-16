@@ -1,6 +1,6 @@
 # 学院角色配置与分享
 
-以下是已确认的产品设计，尚未实施。术语见[术语表](../GLOSSARY.md)，分享边界见 [ADR 0004](adr/0004-portable-role-packages.md)，授权与凭据归属见 [ADR 0005](adr/0005-mcp-role-grants-and-company-credentials.md)。
+从办公室左侧打开学院，在「MCP」管理连接器和当前公司的凭据，在「角色」编辑能力或导入、导出角色包。术语见[术语表](../GLOSSARY.md)，分享边界见 [ADR 0004](adr/0004-portable-role-packages.md)，授权与凭据归属见 [ADR 0005](adr/0005-mcp-role-grants-and-company-credentials.md)。
 
 [学院研发票 07–12](../.scratch/academy/impl/README.md)覆盖选择器、连接器、运行时、资源管理和角色包的导出与导入。
 

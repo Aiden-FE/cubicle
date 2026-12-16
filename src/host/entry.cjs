@@ -85,7 +85,7 @@ async function main() {
     dataDir: store.dataDir,
     mcpKey: () => vaultKey,
     store: { syncRoleProjection: (roles) => store.syncRoleProjection(roles, "academy"),
-      listAllEmployees: store.listAllEmployees, updateAcademyPins: store.updateAcademyPins },
+      listAllEmployees: store.listAllEmployees, updateAcademyPins: store.updateAcademyPins, listRoles: store.listRoles },
   });
   const piAdapter = createPiAdapter({ dataDir: store.dataDir, resolveMcp: academy.connectors.resolve });
   store.syncRoleProjection(academy.listRoleProjections(), "academy");

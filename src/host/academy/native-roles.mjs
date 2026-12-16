@@ -4,6 +4,7 @@ import { appError } from "../../shared/apperror.mjs";
 import { isEmployeeToolId } from "../../shared/employee-tools.mjs";
 import { hash, identifier, readRef, readRefs, record, requirePiVersion, resourceKey, text } from "./catalog.mjs";
 import { readMcpGrants, retainMcpGrants } from "./mcp-grants.mjs";
+import { mcpRuntimeProblem } from "./mcp-readiness.mjs";
 
 /**
  * @typedef {import('./catalog.mjs').ResourceRef} ResourceRef
@@ -13,7 +14,7 @@ import { readMcpGrants, retainMcpGrants } from "./mcp-grants.mjs";
  * @typedef {{resources: ResourceRef[], persona: string, tools: string[], role?: ResourceRef, mcpGrants?: import("./mcp-grants.mjs").McpGrants}} RolePin
  * @typedef {RolePin & {key: string, name: string, description: string}} RoleConfig
  * @typedef {{key: string, manifest?: {persona?: string, tools?: readonly string[]}}} RoleLike
- * @typedef {{skills?: string[], mcpServers?: string[], academy?: unknown}} Selection
+ * @typedef {{skills?: string[], mcpServers?: string[], plugins?: string[], academy?: unknown}} Selection
  * @typedef {{ roleSnapshot?: { capabilities?: { academy?: unknown } } }} AssemblyEmployee
  * @typedef {{name: string, label: string, source: string, selected: boolean, unavailable: boolean, hash: string, ref: ResourceRef, setup?: string}} ResourceOption
  */
@@ -49,7 +50,7 @@ export function readPin(value) {
 }
 
 /** @param {unknown} value @returns {RoleConfig} */
-function readRole(value) {
+export function readRole(value) {
   const raw = record(value);
   const key = identifier(raw?.key);
   const name = text(raw?.name, 120);
@@ -58,8 +59,9 @@ function readRole(value) {
   return { key, name, description, ...readPin(value) };
 }
 
-/** @param {LocalAcademy} local @param {string} piVersion @param {ReturnType<import("./mcp-connectors.mjs").createMcpConnectors>} [connectors] */
-export function createAcademyRoles(local, piVersion, connectors) {
+/** @param {LocalAcademy} local @param {string} piVersion @param {ReturnType<import("./mcp-connectors.mjs").createMcpConnectors>} [connectors]
+ * @param {() => import("../store.mjs").RoleRow[]} [listRosterRoles] */
+export function createAcademyRoles(local, piVersion, connectors, listRosterRoles) {
   /** @type {Map<string, RoleConfig>} */
   let roles = new Map();
   const saved = local.stateFile("roles.json", ROLE_STATE_LIMIT);
@@ -96,6 +98,16 @@ export function createAcademyRoles(local, piVersion, connectors) {
   }
 
   const listConfigs = () => structuredClone([...roles.values()]);
+
+  function listAllConfigs() {
+    const configs = new Map(listConfigs().map((config) => [config.key, config]));
+    for (const role of listRosterRoles?.() ?? []) {
+      if (!configs.has(role.key)) configs.set(role.key, {
+        key: role.key, name: role.name, description: role.tagline, persona: role.manifest.persona, tools: [...role.manifest.tools], resources: [],
+      });
+    }
+    return [...configs.values()];
+  }
 
   /** @param {RoleConfig[]} configs */
   function replaceConfigs(configs) {
@@ -134,11 +146,14 @@ export function createAcademyRoles(local, piVersion, connectors) {
       ...(role ? { role } : {}),
     });
     for (const ref of config.resources) {
-      if (local.isArchived(ref) && !previous?.resources.some((old) => local.refKey(old) === local.refKey(ref))) {
+      const retained = previous?.resources.some((old) => local.refKey(old) === local.refKey(ref));
+      if (local.isArchived(ref) && !retained) {
         throw appError("academy_resource_archived", `请先恢复归档的资源：${resourceKey(ref)}`);
       }
-      const { artifact } = local.read(ref);
-      if (artifact.kind === "plugin") requirePiVersion(artifact.pi, piVersion);
+      if (!retained) {
+        const { artifact } = local.read(ref);
+        if (artifact.kind === "plugin") requirePiVersion(artifact.pi, piVersion);
+      }
     }
     replaceConfigs([...new Map(roles).set(key, config).values()]);
     return projection(config);
@@ -151,14 +166,32 @@ export function createAcademyRoles(local, piVersion, connectors) {
     return { persona: role.manifest?.persona ?? "", tools: [...(role.manifest?.tools ?? [])], resources: [] };
   }
 
-  /** @param {RoleLike} role @param {Selection} [selection] */
-  function pinRole(role, selection) {
-    const pin = defaults(role);
-    if (!selection) return pin;
-    /** @param {'skill'|'mcp'} kind @param {string[] | undefined} selected */
+  /** @param {RoleLike} role @param {Selection} [current] */
+  function candidatePin(role, current) {
+    const latest = defaults(role);
+    const pinned = current?.academy ? readPin(current.academy) : null;
+    const active = latest.resources.filter((ref) => !local.isArchived(ref));
+    if (!pinned) return { ...latest, resources: active,
+      ...(latest.mcpGrants ? { mcpGrants: retainMcpGrants(latest.mcpGrants, active) } : {}) };
+    const pinnedIds = new Set(pinned.resources.map(({ kind, id }) => `${kind}:${id}`));
+    const resources = [...pinned.resources, ...active.filter(({ kind, id }) => !pinnedIds.has(`${kind}:${id}`))];
+    const grants = { ...latest.mcpGrants };
+    for (const { kind, id } of pinned.resources) if (kind === "mcp") delete grants[id];
+    Object.assign(grants, pinned.mcpGrants);
+    return { ...pinned, resources,
+      ...(Object.keys(grants).length ? { mcpGrants: retainMcpGrants(grants, resources) } : {}) };
+  }
+
+  /** @param {RoleLike} role @param {Selection} [selection] @param {Selection} [current] */
+  function pinRole(role, selection, current) {
+    const pin = candidatePin(role, current);
+    /** @param {'skill'|'mcp'|'plugin'} kind @param {string[] | undefined} selected */
     const choose = (kind, selected) => {
       const options = pin.resources.filter((ref) => ref.kind === kind);
-      if (selected === undefined) return options;
+      if (selected === undefined) {
+        const keep = kind === "skill" ? current?.skills : kind === "mcp" ? current?.mcpServers : current?.plugins;
+        return keep === undefined ? options : options.filter((ref) => keep.includes(resourceKey(ref)));
+      }
       const byKey = new Map(options.map((ref) => [resourceKey(ref), ref]));
       return [...new Set(selected)].sort().map((key) => {
         const ref = byKey.get(key);
@@ -166,27 +199,38 @@ export function createAcademyRoles(local, piVersion, connectors) {
         return ref;
       });
     };
-    const resources = readRefs([...choose("skill", selection.skills), ...choose("mcp", selection.mcpServers),
-      ...pin.resources.filter(({ kind }) => kind === "plugin")]);
+    const resources = readRefs([...choose("skill", selection?.skills), ...choose("mcp", selection?.mcpServers), ...choose("plugin", selection?.plugins)]);
+    for (const ref of resources.filter(({ kind }) => kind === "plugin")) {
+      try {
+        const { entry } = local.read(ref);
+        if (entry.pi) requirePiVersion(entry.pi, piVersion);
+      } catch {
+        throw appError("academy_dependency_unavailable", `请安装所需的官方插件或取消选用：${resourceKey(ref)}`);
+      }
+    }
     return { ...pin, resources, ...(pin.mcpGrants ? { mcpGrants: retainMcpGrants(pin.mcpGrants, resources) } : {}) };
   }
 
   /** @param {RoleLike} role @param {Selection} [current] @param {number} [companyId] */
   async function employeeCatalog(role, current, companyId) {
-    const { persona: systemPrompt, tools, resources, mcpGrants } = defaults(role);
+    const { persona: systemPrompt, tools, resources, mcpGrants } = candidatePin(role, current);
+    const pinned = current?.academy ? readPin(current.academy).resources : undefined;
     /** @param {ResourceRef} ref @param {string[] | undefined} selection @returns {ResourceOption} */
     function option(ref, selection) {
       const name = resourceKey(ref);
-      const base = { name, source: `Cubicle 学院 · ${ref.version}`, selected: selection?.includes(name) ?? true, hash: ref.sha256, ref };
+      const base = { name, source: `Cubicle 学院 · ${ref.version}`,
+        selected: selection?.includes(name) ?? pinned?.some((item) => local.refKey(item) === local.refKey(ref)) ?? true, hash: ref.sha256, ref };
       try {
         const { entry } = local.read(ref);
         if (entry.pi) requirePiVersion(entry.pi, piVersion);
         let setup;
         if (ref.kind === "mcp") {
-          if (!mcpGrants?.[ref.id]?.tools.length) setup = "请在学院为角色选择 MCP 工具";
-          else if (connectors && companyId && connectors.inspect(ref, companyId).bindings.some(({ ready }) => !ready)) {
-            setup = "请在学院为当前公司配置凭据";
-          }
+          const detail = connectors && companyId ? connectors.inspect(ref, companyId) : null;
+          setup = [
+            !mcpGrants?.[ref.id]?.tools.length && "请在学院为角色选择 MCP 工具",
+            detail && mcpRuntimeProblem(detail.server),
+            detail?.bindings.some(({ ready }) => !ready) && "请在学院为当前公司配置凭据",
+          ].filter(Boolean).join(" · ");
         }
         return { ...base, label: entry.name, unavailable: false, ...(setup ? { setup } : {}) };
       } catch {
@@ -196,7 +240,7 @@ export function createAcademyRoles(local, piVersion, connectors) {
     return {
       skills: resources.filter((ref) => ref.kind === "skill").map((ref) => option(ref, current?.skills)),
       mcpServers: resources.filter((ref) => ref.kind === "mcp").map((ref) => option(ref, current?.mcpServers)),
-      plugins: resources.filter((ref) => ref.kind === "plugin").map((ref) => option(ref, undefined)),
+      plugins: resources.filter((ref) => ref.kind === "plugin").map((ref) => option(ref, current?.plugins)),
       academyResources: resources,
       systemPrompt,
       tools,
@@ -234,5 +278,5 @@ export function createAcademyRoles(local, piVersion, connectors) {
       ...(mcpConnectors.length ? { mcpConnectors } : {}) };
   }
 
-  return { saveRole, listRoleProjections, listConfigs, replaceConfigs, pinRole, employeeCatalog, assemble };
+  return { saveRole, listRoleProjections, listConfigs, listAllConfigs, replaceConfigs, pinRole, employeeCatalog, assemble };
 }

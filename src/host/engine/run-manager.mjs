@@ -48,7 +48,6 @@ const HISTORY_CAP = 400;
  *
  * @typedef {object} ActiveRun
  * @property {RunRow} run
- * @property {unknown} academyPin
  * @property {boolean} aborted
  * @property {boolean} paused      票 09: 下班落盘 — 收尾写 paused 而非 aborted
  * @property {boolean} finished
@@ -315,6 +314,9 @@ export function createRunManager({
     finishRun(runRef, event);
   }
 
+  /** @type {Map<number, {employeeId: number, pin: unknown}>} */
+  const academyPinsInUse = new Map();
+
   /**
    * @param {{ employeeId: number, text: string, task?: { id: number } | null, resume?: boolean, probe?: boolean }} input
    * @returns {{ run: RunRow, session: EmployeeSessionRow }}
@@ -407,7 +409,6 @@ export function createRunManager({
     /** @type {ActiveRun} */
     const runRef = {
       run,
-      academyPin: employee.roleSnapshot.capabilities?.academy,
       aborted: false,
       paused: false,
       finished: false,
@@ -420,6 +421,9 @@ export function createRunManager({
       usageReported: false,
     };
     active.set(employeeId, runRef);
+    if (employee.roleSnapshot.capabilities?.academy) {
+      academyPinsInUse.set(run.id, { employeeId, pin: employee.roleSnapshot.capabilities.academy });
+    }
     lastRunEvents.set(employeeId, { runId: run.id, events: [] });
     // Run-level watchdog: an engine that never settles must not keep the
     // employee busy forever (whenQuiet / 等完成 would hang for 30 minutes).
@@ -441,6 +445,7 @@ export function createRunManager({
     pushEvent(runRef, { type: "session_start", sessionId: String(session.id) });
     if (runRef.managedWorktree && task) runningWorktrees.add(task.id);
     runRef.completion = runFlow(runRef, employee, session, adapter).finally(() => {
+      academyPinsInUse.delete(run.id);
       if (runRef.managedWorktree && task) runningWorktrees.delete(task.id);
     });
     void runRef.completion.catch(() => {
@@ -544,7 +549,7 @@ export function createRunManager({
         } finally {
           runRef.opening = null;
         }
-        if (runRef.finished || runRef.aborted || runRef.paused) {
+        if (assembly?.mcpConnectors?.length && (runRef.finished || runRef.aborted || runRef.paused)) {
           await handle.retire?.();
           return;
         }
@@ -688,7 +693,7 @@ export function createRunManager({
     return Array.from(active.values(), (runRef) => runRef.run);
   }
 
-  const activeAcademyPins = () => [...active.values()].map(({ run, academyPin }) => ({ employeeId: run.employeeId, pin: academyPin }));
+  const activeAcademyPins = () => [...academyPinsInUse.values()];
 
   /**
    * Ride every run event (the same payload the transport emits) from inside

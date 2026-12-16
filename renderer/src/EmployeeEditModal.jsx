@@ -23,7 +23,7 @@ export function EmployeeEditModal({ employee, onClose, onSaved }) {
   const [busy, setBusy] = useState(false);
   const capabilityHeading = useRef(/** @type {HTMLHeadingElement | null} */ (null));
   const scroll = useRef(/** @type {HTMLDivElement | null} */ (null));
-  const draft = usePersonnelCapabilities({ employeeId: employee.id }, pins.systemPrompt ?? null);
+  const draft = usePersonnelCapabilities({ employeeId: employee.id, latest: refreshAcademy }, pins.systemPrompt ?? null);
 
   useEffect(() => {
     let alive = true;
@@ -43,7 +43,8 @@ export function EmployeeEditModal({ employee, onClose, onSaved }) {
   const levels = reasoningLevels(selectedModel);
   const runtimeChanged = modelRef !== initialModelRef || reasoning !== initialReasoning;
   const runtimeBlocked = runtimeChanged && !selectedModel;
-  const capabilityBlocked = (draft.needsConfirmation && !draft.confirmed) || draft.hasUnavailableSelection || Boolean(draft.duplicateSkill) || draft.promptTooLong;
+  const capabilityBlocked = (draft.needsConfirmation && !draft.confirmed) || draft.hasUnavailableSelection || Boolean(draft.duplicateSkill) || draft.promptTooLong
+    || (refreshAcademy && !draft.catalog);
   const nameChanged = name.trim() !== employee.name;
   const appearanceChanged = appearance !== initialLook.id;
   const portrait = EMPLOYEE_LOOKS.find((entry) => entry.id === appearance) ?? initialLook;
@@ -79,6 +80,7 @@ export function EmployeeEditModal({ employee, onClose, onSaved }) {
         } : {}),
         ...draft.patch,
         ...(refreshAcademy || draft.patch.capabilities ? { refreshAcademy: true } : {}),
+        ...(!refreshAcademy && draft.patch.capabilities ? { keepAcademyVersions: true } : {}),
       });
       onSaved();
     } catch (err) {

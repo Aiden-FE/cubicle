@@ -16,13 +16,13 @@ import { resourceVersionId, sourceLabel } from "./academy-resource-ref.js";
 /** @typedef {{items: PreviewItem[], canEncrypt: boolean}} Preview */
 
 /** @typedef {import("./AcademyPanel.jsx").AcademyRole} AcademyRole */
-/** @param {{entries: ResourceEntry[], company?: AcademyCompany, roles: AcademyRole[],
+/** @param {{entries: ResourceEntry[], company?: AcademyCompany, roles: AcademyRole[], initialSelection?: ResourceEntry | null,
  *   onAssign: (entry: ResourceEntry, role: AcademyRole | null) => void,
  *   onManage: (entry: ResourceEntry, replacement?: ResourceEntry) => void,
  *   onSaved: (snapshot: Snapshot) => void, onBrowse: () => void}} props */
-export function AcademyMcp({ entries, company, roles, onAssign, onManage, onSaved, onBrowse }) {
+export function AcademyMcp({ entries, company, roles, initialSelection, onAssign, onManage, onSaved, onBrowse }) {
   const [editing, setEditing] = useState(/** @type {{mode: "form" | "json", base?: McpDetails} | null} */ (null));
-  const [selected, setSelected] = useState(/** @type {ResourceEntry | null} */ (null));
+  const [selected, setSelected] = useState(initialSelection ?? null);
   const [query, setQuery] = useState("");
   const matches = entries.filter((entry) => [entry.name, entry.id].some((value) => value.toLowerCase().includes(query.trim().toLowerCase())));
   return (

@@ -1,5 +1,6 @@
 import { appError } from "../../shared/apperror.mjs";
 import { hash, readArtifact, readRef } from "./catalog.mjs";
+import { readInstalledEntry } from "./local-resources.mjs";
 
 export const ROLE_PACKAGE_LIMIT = 64 * 1024 * 1024;
 export const ROLE_PACKAGE_URI = "cubicle:role-package";
@@ -17,7 +18,7 @@ export const MCP_PATH_PLACEHOLDER = /^\{\{CUBICLE_LOCAL_PATH_[A-Z0-9_]+\}\}$/;
 export function portableResource(source, artifact) {
   const bytes = Buffer.from(JSON.stringify(artifact));
   const ref = readRef({ ...artifact, sha256: hash(bytes) });
-  const entry = /** @type {CatalogEntry} */ ({
+  const entry = readInstalledEntry({
     ...ref, name: source.name, description: source.description, origin: "package", url: ROLE_PACKAGE_URI,
   });
   readArtifact(bytes, entry);
