@@ -313,6 +313,11 @@
 .academy-modal-body .academy-check-row { display: flex; gap: 8px; align-items: center; }
 .academy-role-summary .academy-mcp-grant-tools { display: grid; max-height: 280px; overflow: auto; }
 .academy-mcp-grant-tools small { display: block; color: var(--ink-soft); white-space: normal; }
+.academy-lifecycle-refs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.academy-lifecycle-refs section { padding: 12px; border: 1px solid var(--line); border-radius: var(--radius-md); }
+.academy-lifecycle-refs h3 { margin: 0 0 8px; font-size: 14px; }
+.academy-lifecycle-refs label { margin-bottom: 6px; }
+.academy-lifecycle-refs small { display: block; color: var(--ink-soft); }
 
 @media (max-width: 800px) {
   .academy-header { gap: 8px 16px; padding: 14px 16px 0; }

@@ -66,7 +66,7 @@ function ResourcePicker({ kind, review, installed, assigned, onClose, onChange }
   }
   const categories = [...new Set([...groups.values()].flatMap((versions) => versions.flatMap((entry) => entry.categories ?? [])))].sort();
   const results = [...groups].flatMap(([key, versions]) => {
-    const matching = versions.filter((entry) => (!category || entry.categories?.includes(category))
+    const matching = versions.filter((entry) => !entry.archived && (!category || entry.categories?.includes(category))
       && [entry.name, entry.id, entry.description].some((text) => text.toLowerCase().includes(query.trim().toLowerCase())));
     return matching.length ? [{ key, entry: matching[0], selectable: matching.find((entry) => entry.compatible) }] : [];
   });
@@ -133,9 +133,10 @@ function ResourcePicker({ kind, review, installed, assigned, onClose, onChange }
                     data-resource-id={key} value={resourceVersionId(ref)}
                     onChange={(event) => choose(key, versions.find((entry) => resourceVersionId(entry) === event.target.value) ?? ref)}>
                     {!current && <option value={resourceVersionId(ref)} disabled>{ref.version}（本地缺失）</option>}
-                    {versions.map((entry) => <option key={resourceVersionId(entry)} value={resourceVersionId(entry)} disabled={!entry.compatible}>
-                      {entry.version}{entry.compatible ? "" : "（不兼容）"}
-                    </option>)}
+                    {versions.filter((entry) => !entry.archived || entry === current).map((entry) =>
+                      <option key={resourceVersionId(entry)} value={resourceVersionId(entry)} disabled={!entry.compatible || entry.archived}>
+                        {entry.version}{entry.archived ? "（已归档）" : entry.compatible ? "" : "（不兼容）"}
+                      </option>)}
                   </select>
                   <button type="button" className="academy-close" aria-label={`移除${name}`} onClick={() => choose(key, undefined)}>×</button>
                 </li>

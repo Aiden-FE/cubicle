@@ -18,8 +18,9 @@ import { resourceVersionId, sourceLabel } from "./academy-resource-ref.js";
 /** @typedef {import("./AcademyPanel.jsx").AcademyRole} AcademyRole */
 /** @param {{entries: ResourceEntry[], company?: AcademyCompany, roles: AcademyRole[],
  *   onAssign: (entry: ResourceEntry, role: AcademyRole | null) => void,
+ *   onManage: (entry: ResourceEntry, replacement?: ResourceEntry) => void,
  *   onSaved: (snapshot: Snapshot) => void, onBrowse: () => void}} props */
-export function AcademyMcp({ entries, company, roles, onAssign, onSaved, onBrowse }) {
+export function AcademyMcp({ entries, company, roles, onAssign, onManage, onSaved, onBrowse }) {
   const [editing, setEditing] = useState(/** @type {{mode: "form" | "json", base?: McpDetails} | null} */ (null));
   const [selected, setSelected] = useState(/** @type {ResourceEntry | null} */ (null));
   const [query, setQuery] = useState("");
@@ -35,7 +36,8 @@ export function AcademyMcp({ entries, company, roles, onAssign, onSaved, onBrows
       <p className="academy-limit">{company ? `凭据绑定到当前公司「${company.name}」。` : "创建公司后可配置连接器凭据。"}</p>
       <ul>
         {matches.map((entry) => <li key={resourceVersionId(entry)}>
-          <div><h2>{entry.name}</h2><p>{entry.id} · {entry.version} · {sourceLabel(entry)}</p></div>
+          <div><h2>{entry.name}</h2><p>{entry.id} · {entry.version} · {sourceLabel(entry)}{entry.archived && " · 已归档"}</p></div>
+          <button type="button" className="academy-button" onClick={() => onManage(entry)}>引用与归档</button>
           <button type="button" className="academy-button" disabled={!company} onClick={() => setSelected(entry)}>配置与测试</button>
         </li>)}
       </ul>
@@ -47,7 +49,12 @@ export function AcademyMcp({ entries, company, roles, onAssign, onSaved, onBrows
         onAssign={(role) => { setSelected(null); onAssign(selected, role); }}
         onEdit={(base) => { setSelected(null); setEditing({ mode: "form", base }); }} />}
       {editing && company && <McpEditor {...editing} company={company} onClose={() => setEditing(null)}
-        onSaved={(snapshot, saved) => { onSaved(snapshot); setEditing(null); if (saved.length === 1) setSelected(saved[0]); }} />}
+        onSaved={(snapshot, saved) => {
+          onSaved(snapshot); setEditing(null);
+          if (saved.length !== 1) return;
+          if (editing.base) onManage(editing.base.entry, saved[0]);
+          else setSelected(saved[0]);
+        }} />}
     </section>
   );
 }
@@ -221,7 +228,7 @@ function McpDetail({ entry, company, roles, onAssign, onClose, onEdit }) {
             {detail.tools.map((tool) => <li key={tool.name}><strong>{tool.name}</strong>{tool.description && <small>{tool.description}</small>}</li>)}
           </ul>
         </section>}
-        <div className="academy-mcp-actions">
+        {!entry.archived && <div className="academy-mcp-actions">
           <select className="academy-input" aria-label="分配连接器的角色" value={roleKey}
             onChange={(event) => setRoleKey(event.target.value)}>
             <option value="">新建角色</option>
@@ -230,7 +237,7 @@ function McpDetail({ entry, company, roles, onAssign, onClose, onEdit }) {
           </select>
           <button type="button" className="academy-button" disabled={busy}
             onClick={() => onAssign(roles.find(({ key }) => key === roleKey) ?? null)}>分配给角色</button>
-        </div>
+        </div>}
       </>}
       {notice && <p role="status" className="academy-banner success">{notice}</p>}
       {error && <p role="alert" className="academy-banner">{error}</p>}

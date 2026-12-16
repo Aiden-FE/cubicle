@@ -1015,6 +1015,16 @@ export function createService({ store, hostInfo, runManager, git, duty, academy,
       return { payload: result, event: { reason: "academy.install" } };
     },
 
+      "academy.resource.usage"(payload) {
+      return { payload: requireAcademy().lifecycle.usage(payload, runManager?.activeAcademyPins()) };
+    },
+
+    async "academy.resource.change"(payload) {
+      const academy = requireAcademy();
+      academy.lifecycle.apply(payload, runManager?.activeAcademyPins());
+      return { payload: await academy.snapshot(), event: { reason: "academy.resource.change" } };
+    },
+
     /**
      * 退出「直接退」的地基：把全部在跑的 run 下班落盘（paused），等每一
      * 个引擎收尾 promise 回来才回答 — main 据此才 kill host，重启后这些

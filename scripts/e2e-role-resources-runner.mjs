@@ -101,7 +101,8 @@ export async function runE2E(ctx) {
     await press(`${byId("academy-edit-dialog")} .academy-close`);
     await open("academy-view-mcp");
     await verifyConnectorFlow(contents);
-    add("A JSON connector uses the current company’s encrypted credential in Electron", true);
+    add("An imported MCP uses encrypted credentials and reports saved role grants", true);
+    add("A referenced MCP cannot be deleted and can be archived and restored", true);
   } catch (error) {
     add("Role resource picker", false, error instanceof Error ? error.stack : JSON.stringify(error));
   }
@@ -161,6 +162,25 @@ async function verifyConnectorFlow(contents) {
     const saved = await evalIn(contents, `window.cubicle.invoke('academy.snapshot').then(({roles}) =>
       roles.find(({key}) => key === 'picker-fixture').mcpGrants['electron-fixture'])`);
     assert.deepEqual(saved, { tools: ["read_fixture"], required: false });
+    await click(contents, '[data-testid="academy-view-mcp"]');
+    await evalIn(contents, `[...document.querySelectorAll('.academy-mcp > ul > li')].find(row => row.textContent.includes('electron-fixture'))
+      ?.querySelector('button').click()`);
+    const management = '[data-testid="academy-resource-lifecycle"]';
+    assert.ok(await waitFor(() => evalIn(contents, `Boolean(document.querySelector('${management} select'))`), { timeoutMs: 4000 }));
+    assert.ok(await evalIn(contents, `document.querySelector('${management} option[value=delete]').disabled`));
+    await setSelect(contents, `${management} select`, "archive");
+    await click(contents, `${management} input[type=checkbox]`);
+    await pressText("应用变更", `${management} button`);
+    assert.ok(await waitFor(() => evalIn(contents, `[...document.querySelectorAll('.academy-mcp > ul > li')].some(row =>
+      row.textContent.includes('electron-fixture') && row.textContent.includes('已归档'))`), { timeoutMs: 4000 }));
+    await evalIn(contents, `[...document.querySelectorAll('.academy-mcp > ul > li')].find(row => row.textContent.includes('electron-fixture'))
+      ?.querySelector('button').click()`);
+    assert.ok(await waitFor(() => evalIn(contents, `Boolean(document.querySelector('${management} option[value=restore]'))`), { timeoutMs: 4000 }));
+    await setSelect(contents, `${management} select`, "restore");
+    await click(contents, `${management} input[type=checkbox]`);
+    await pressText("应用变更", `${management} button`);
+    assert.ok(await waitFor(() => evalIn(contents, `[...document.querySelectorAll('.academy-mcp > ul > li')].some(row =>
+      row.textContent.includes('electron-fixture') && !row.textContent.includes('已归档'))`), { timeoutMs: 4000 }));
   } finally {
     server.closeAllConnections();
     server.close();

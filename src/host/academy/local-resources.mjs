@@ -219,5 +219,17 @@ export function createLocalAcademy(dataDir) {
     }
   }
 
-  return { stateFile, writeState, entryAt, read, publish, list, remove };
+  const archivedKeys = () => new Set(/** @type {string[]} */ (stateFile("archives.json", 4 * 1024 * 1024) ?? []));
+  /** @param {ResourceRef} ref */
+  const refKey = (ref) => `${resourceKey(ref)}:${ref.sha256}`;
+  /** @param {ResourceRef} ref @param {boolean} archived */
+  function setArchived(ref, archived) {
+    const archives = archivedKeys();
+    if (archived) archives.add(refKey(ref)); else archives.delete(refKey(ref));
+    if (Buffer.byteLength(JSON.stringify([...archives])) >= 4 * 1024 * 1024) throw appError("academy_storage_invalid", "归档记录已达存储上限。");
+    writeState("archives.json", [...archives]);
+  }
+
+  return { stateFile, writeState, entryAt, read, publish, list, remove, setArchived,
+    archivedKeys, refKey, isArchived: (/** @type {ResourceRef} */ ref) => archivedKeys().has(refKey(ref)) };
 }

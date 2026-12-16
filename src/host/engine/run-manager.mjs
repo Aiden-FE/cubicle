@@ -48,6 +48,7 @@ const HISTORY_CAP = 400;
  *
  * @typedef {object} ActiveRun
  * @property {RunRow} run
+ * @property {unknown} academyPin
  * @property {boolean} aborted
  * @property {boolean} paused      票 09: 下班落盘 — 收尾写 paused 而非 aborted
  * @property {boolean} finished
@@ -406,6 +407,7 @@ export function createRunManager({
     /** @type {ActiveRun} */
     const runRef = {
       run,
+      academyPin: employee.roleSnapshot.capabilities?.academy,
       aborted: false,
       paused: false,
       finished: false,
@@ -686,6 +688,8 @@ export function createRunManager({
     return Array.from(active.values(), (runRef) => runRef.run);
   }
 
+  const activeAcademyPins = () => [...active.values()].map(({ run, academyPin }) => ({ employeeId: run.employeeId, pin: academyPin }));
+
   /**
    * Ride every run event (the same payload the transport emits) from inside
    * the host — used by the admission probe to observe its own runs without
@@ -767,7 +771,7 @@ export function createRunManager({
   }
 
   return {
-    start, abort, pause, history, whenQuiet, activeRuns, subscribe, closeSessions, releaseTaskWorktree, sweepTaskWorktrees,
+    start, abort, pause, history, whenQuiet, activeRuns, activeAcademyPins, subscribe, closeSessions, releaseTaskWorktree, sweepTaskWorktrees,
     /** @param {boolean} accepting */
     setAcceptingRuns(accepting) { acceptingRuns = accepting; },
   };

@@ -65,6 +65,8 @@ export const RENDERER_METHODS = new Set([
   "academy.mcp.inspect",
   "academy.mcp.bind",
   "academy.mcp.test",
+  "academy.resource.usage",
+  "academy.resource.change",
 ]);
 
 /** Main-process-only methods (never reachable from a renderer). */

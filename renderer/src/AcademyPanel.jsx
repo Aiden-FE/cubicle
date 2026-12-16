@@ -4,6 +4,7 @@ import { useDialog } from "./useDialog.js";
 import { AcademyBrowser, ResourceDetail } from "./AcademyBrowser.jsx";
 import { SkillImport } from "./SkillImport.jsx";
 import { AcademyMcp } from "./AcademyMcp.jsx";
+import { ResourceLifecycle } from "./ResourceLifecycle.jsx";
 import "./styles-academy.css";
 
 /**
@@ -11,7 +12,7 @@ import "./styles-academy.css";
  * @typedef {{ kind: ResourceKind, id: string, version: string, sha256: string }} ResourceRef
  * @typedef {{ kind: "cli" | "runtime" | "credential" | "service" | "host", name: string, detail?: string }} ResourceRequirement
  * @typedef {ResourceRef & { key: string, name: string, description: string, url: string, origin?: "github" | "local" | "manual",
- *   pi?: string, requirements?: ResourceRequirement[], categories?: string[], compatible: boolean, incompatibility: string | null, installed?: boolean }} ResourceEntry
+ *   pi?: string, requirements?: ResourceRequirement[], categories?: string[], compatible: boolean, incompatibility: string | null, installed?: boolean, archived?: boolean }} ResourceEntry
  * @typedef {{tools: string[], required: boolean}} McpGrant
  * @typedef {{ key: string, name: string, tagline: string, persona: string,
  *   tools: string[], resources: ResourceRef[], role?: ResourceRef, mcpGrants?: Record<string, McpGrant> }} AcademyRole
@@ -47,6 +48,7 @@ export function AcademyPanel({ onClose, company }) {
   const [refreshing, setRefreshing] = useState(false);
   const [view, setView] = useState(/** @type {AcademyView} */ ("catalog"));
   const [detail, setDetail] = useState(/** @type {ResourceEntry | null} */ (null));
+  const [managed, setManaged] = useState(/** @type {{ entry: ResourceEntry, replacement?: ResourceEntry } | null} */ (null));
   const [importing, setImporting] = useState(false);
   const [modal, setModal] = useState(/** @type {ModalState | null} */ (null));
   const [notice, setNotice] = useState("");
@@ -192,6 +194,7 @@ export function AcademyPanel({ onClose, company }) {
       {snapshot && view === "mcp" && (
         <AcademyMcp key={company?.id} entries={connectors} company={company} roles={roles}
           onAssign={(assign, role) => openModal({ kind: "edit", role, assign })}
+          onManage={(entry, replacement) => setManaged({ entry, replacement })}
           onSaved={setSnapshot} onBrowse={() => setView("catalog")} />
       )}
       {snapshot && view !== "roles" && view !== "mcp" && (
@@ -200,9 +203,12 @@ export function AcademyPanel({ onClose, company }) {
           refreshing={refreshing} source={snapshot.source} onRefresh={refresh}
           onBrowse={() => setView("catalog")} onDetail={setDetail} />
       )}
-      {detail && <ResourceDetail selected={detail} roles={roles}
+      {detail && <ResourceDetail selected={snapshot?.installed.find((entry) => resourceVersionId(entry) === resourceVersionId(detail)) ?? detail} roles={roles}
         installed={!!snapshot?.installed.some((entry) => resourceVersionId(entry) === resourceVersionId(detail))}
-        onClose={() => setDetail(null)} onAction={openModal} />}
+        onClose={() => setDetail(null)} onAction={openModal}
+        onManage={(entry) => { setDetail(null); setManaged({ entry }); }} />}
+      {managed && snapshot && <ResourceLifecycle {...managed} installed={snapshot.installed}
+        onClose={() => setManaged(null)} onChange={(next) => { setSnapshot(next); setManaged(null); setNotice("资源管理操作已完成。"); }} />}
       {importing && <SkillImport onClose={() => setImporting(false)} onInstall={completeInstall} />}
       {modal && snapshot && <AcademyModal state={modal} roles={roles} installed={snapshot.installed} company={company}
         onClose={() => setModal(null)} onInstall={completeInstall} onRoleSave={completeRole} />}

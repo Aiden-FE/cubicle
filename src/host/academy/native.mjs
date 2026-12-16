@@ -7,18 +7,20 @@ import { createLocalAcademy } from "./local-resources.mjs";
 import { createAcademyRoles } from "./native-roles.mjs";
 import { createSkillImporter } from "./skill-import.mjs";
 import { createMcpConnectors } from "./mcp-connectors.mjs";
+import { createResourceLifecycle } from "./resource-lifecycle.mjs";
 
 export { ACADEMY_CATALOG_URL };
 
 /** @typedef {import('./catalog.mjs').CatalogEntry} CatalogEntry */
 /** @typedef {ReturnType<ReturnType<typeof createAcademyRoles>['listRoleProjections']>} RoleProjections */
 
-/** @param {{dataDir: string, store?: {syncRoleProjection(projections: RoleProjections): unknown}, piVersion?: string, fetch?: typeof globalThis.fetch, mcpKey?: Buffer | (() => Buffer | undefined), mcpEnv?: NodeJS.ProcessEnv}} options */
+/** @param {{dataDir: string, store?: import("./resource-lifecycle.mjs").AcademyStore, piVersion?: string, fetch?: typeof globalThis.fetch, mcpKey?: Buffer | (() => Buffer | undefined), mcpEnv?: NodeJS.ProcessEnv}} options */
 export function createAcademy({ dataDir, store, piVersion = "1.8.0", fetch: fetcher = globalThis.fetch, mcpKey, mcpEnv }) {
   const local = createLocalAcademy(dataDir);
   const importer = createSkillImporter(local, fetcher);
   const connectors = createMcpConnectors(local, { key: mcpKey, env: mcpEnv });
   const roles = createAcademyRoles(local, piVersion, connectors);
+  const lifecycle = createResourceLifecycle(local, roles, store);
   /** @type {CatalogEntry[]} */
   let catalog = [];
   /** @type {string | null} */
@@ -54,9 +56,11 @@ export function createAcademy({ dataDir, store, piVersion = "1.8.0", fetch: fetc
 
   function view() {
     const catalogByKey = new Map(catalog.map((entry) => [resourceKey(entry), entry]));
+    const archived = local.archivedKeys();
     const installed = local.list().map((entry) => {
       const key = resourceKey(entry);
-      return { ...withCatalogMetadata(entry, catalogByKey.get(key)), key, ...compatibility(entry) };
+      return { ...withCatalogMetadata(entry, catalogByKey.get(key)), key, ...compatibility(entry),
+        ...(archived.has(local.refKey(entry)) ? { archived: true } : {}) };
     });
     const installedVersions = new Map(installed.map((entry) => [entry.key, entry.sha256]));
     return {
@@ -141,5 +145,5 @@ export function createAcademy({ dataDir, store, piVersion = "1.8.0", fetch: fetc
     return { ...entry, key: resourceKey(entry), ok: true, echo: `已安装 ${entry.name} ${entry.version}`, snapshot: view() };
   }
 
-  return { snapshot, refresh, install, previewSkill: importer.previewSkill, installSkill, connectors, ...roles, saveRole };
+  return { snapshot, refresh, install, previewSkill: importer.previewSkill, installSkill, connectors, lifecycle, ...roles, saveRole };
 }

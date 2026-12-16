@@ -95,6 +95,19 @@ export function createAcademyRoles(local, piVersion, connectors) {
     return [...roles.values()].sort((a, b) => a.key.localeCompare(b.key)).map(projection);
   }
 
+  const listConfigs = () => structuredClone([...roles.values()]);
+
+  /** @param {RoleConfig[]} configs */
+  function replaceConfigs(configs) {
+    const next = new Map(configs.map((config) => [config.key, readRole(config)]));
+    const state = { schemaVersion: 1, roles: [...next.values()] };
+    if (next.size !== configs.length || next.size > 128 || Buffer.byteLength(JSON.stringify(state)) >= ROLE_STATE_LIMIT) {
+      throw appError("academy_role_invalid", "本地学院角色超出存储限制或有重复标识");
+    }
+    local.writeState("roles.json", state);
+    roles = next;
+  }
+
   /** @param {unknown} payload */
   function saveRole(payload) {
     const body = record(payload);
@@ -121,16 +134,13 @@ export function createAcademyRoles(local, piVersion, connectors) {
       ...(role ? { role } : {}),
     });
     for (const ref of config.resources) {
+      if (local.isArchived(ref) && !previous?.resources.some((old) => local.refKey(old) === local.refKey(ref))) {
+        throw appError("academy_resource_archived", `请先恢复归档的资源：${resourceKey(ref)}`);
+      }
       const { artifact } = local.read(ref);
       if (artifact.kind === "plugin") requirePiVersion(artifact.pi, piVersion);
     }
-    const next = new Map(roles).set(key, config);
-    const state = { schemaVersion: 1, roles: [...next.values()] };
-    if (next.size > 128 || Buffer.byteLength(JSON.stringify(state)) >= ROLE_STATE_LIMIT) {
-      throw appError("academy_role_invalid", "本地学院角色超出存储限制");
-    }
-    local.writeState("roles.json", state);
-    roles = next;
+    replaceConfigs([...new Map(roles).set(key, config).values()]);
     return projection(config);
   }
 
@@ -224,5 +234,5 @@ export function createAcademyRoles(local, piVersion, connectors) {
       ...(mcpConnectors.length ? { mcpConnectors } : {}) };
   }
 
-  return { saveRole, listRoleProjections, pinRole, employeeCatalog, assemble };
+  return { saveRole, listRoleProjections, listConfigs, replaceConfigs, pinRole, employeeCatalog, assemble };
 }
