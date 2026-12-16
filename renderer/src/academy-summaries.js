@@ -1,0 +1,53 @@
+// Short, searchable Chinese summaries for the bundled catalog. The detail
+// dialog always shows the full description from the selected release.
+const summaries = new Map(Object.entries({
+  "ask-matt": "根据当前任务，推荐适合的技能或工作流程。",
+  "chief-of-staff": "把工作分配给子代理，将经验按日期整理到知识库。",
+  "claude-handoff": "将当前对话交给新的后台代理继续处理。",
+  "code-review": "从指定提交、分支或标签开始，审查代码变更和规范。",
+  "codebase-design": "梳理模块的接口、实现和边界，改进代码结构。",
+  "diagnosing-bugs": "复现问题、定位根因，验证缺陷和性能回退的修复。",
+  docx: "创建、编辑 Word 文档，处理样式、批注与修订。",
+  "domain-modeling": "明确项目中的领域概念、术语和关系，维护术语表。",
+  "find-skills": "根据想完成的任务查找可安装的技能。",
+  "git-guardrails-claude-code": "配置 Claude Code 钩子，拦截高风险 Git 操作。",
+  "grill-me": "通过连续追问找出计划或设计中的薄弱环节。",
+  "grill-with-docs": "用追问厘清设计，同时记录架构决策和术语。",
+  grilling: "逐项追问计划、决策或想法，检查假设是否成立。",
+  handoff: "把对话整理成交接文档，方便其他代理接手。",
+  implement: "根据规格说明或一组工单实现功能。",
+  "implement-spec": "根据 to-spec 和 to-tickets 的产出编写代码。",
+  "improve-codebase-architecture": "查找可改进的模块，生成可视化架构报告并讨论方案。",
+  "loop-me": "通过追问明确当前工作区内的工作流需求。",
+  "migrate-to-shoehorn": "把测试中的 TypeScript 类型断言迁移到 Shoehorn。",
+  pdf: "读取、合并、拆分 PDF，提取文本和表格。",
+  pptx: "创建或修改 PowerPoint 演示文稿，调整页面和排版。",
+  pr: "撰写 Pull Request 说明。",
+  research: "查阅可信的一手来源，将研究结果整理为 Markdown。",
+  retro: "复盘一次编程会话，总结经验和改进点。",
+  "scaffold-exercises": "生成练习目录、题目、答案和讲解。",
+  "setup-matt-pocock-skills": "为工程技能配置项目工单、分类标签和文档。",
+  "setup-pre-commit": "设置 Git 提交前的格式化、类型检查和测试。",
+  "setup-ts-deep-modules": "用 dependency-cruiser 约束 TypeScript 包的依赖边界。",
+  "skill-creator": "创建和改进技能，评估技能的实际表现。",
+  tdd: "用测试驱动开发实现功能或修复缺陷。",
+  teach: "在当前工作区学习一项新技能或概念。",
+  "to-questionnaire": "把信息不足的决策整理成可交给他人填写的问卷。",
+  "to-spec": "把当前对话整理成规格说明，发布到项目工单系统。",
+  "to-tickets": "把计划或规格拆分为可独立验证的工单。",
+  triage: "对问题和外部 Pull Request 分类、核验并跟进。",
+  "wait-what": "换一种方式重新解释上一条消息。",
+  wayfinder: "用决策地图和关联票据规划跨会话的大型任务。",
+  wizard: "生成交互式 Bash 向导，引导用户完成手动步骤。",
+  "writing-beats": "安排写作素材的叙述顺序，逐步引入概念。",
+  "writing-for-agents": "编写或修改技能、AGENTS.md 等代理指令文档。",
+  "writing-fragments": "从原始素材中提取写作片段，留待后续组织。",
+  "writing-shape": "逐段组织原始素材，形成完整文章。",
+  xlsx: "整理电子表格数据，生成带公式和图表的工作簿。",
+  "prototype-workflow": "用一次性原型快速验证设计或技术问题。",
+}));
+
+/** @param {import("./AcademyPanel.jsx").ResourceEntry} entry */
+export function resourceSummary(entry) {
+  return (!entry.origin && entry.kind === "skill" && summaries.get(entry.id)) || entry.description;
+}

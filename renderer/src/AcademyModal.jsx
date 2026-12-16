@@ -39,18 +39,11 @@ function fieldText(form, field) {
 }
 
 /**
- * @param {{ state: ModalState, roles: AcademyRole[], installed: ResourceEntry[], onClose: () => void,
- *   onInstall: (result: InstallResult) => void, onRoleSave: (role: AcademyRole) => void }} props
+ * @param {{ title: string, testId: string, onClose: () => void, busy?: boolean, children: React.ReactNode,
+ *   onSubmit?: React.FormEventHandler<HTMLFormElement> }} props
  */
-export function AcademyModal({ state, roles, installed, onClose, onInstall, onRoleSave }) {
+export function AcademyDialog({ title, testId, onClose, busy, onSubmit, children }) {
   const ref = useRef(/** @type {HTMLDialogElement | null} */ (null));
-  const submitting = useRef(false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const existingRole = state.kind === "edit" ? state.role : null;
-  const [assigned, setAssigned] = useState(() => new Map(existingRole?.resources.map((resource) => [resourceGroupId(resource), resource])));
-  const activationKey = state.kind === "activate" && !roles.some(({ key }) => key === state.entry.id) ? state.entry.id : "";
-
   useEffect(() => {
     const dialog = ref.current;
     dialog?.showModal();
@@ -58,6 +51,37 @@ export function AcademyModal({ state, roles, installed, onClose, onInstall, onRo
     if (input instanceof HTMLInputElement) input.focus();
     return () => dialog?.close();
   }, []);
+
+  return (
+    <dialog ref={ref} className="academy-modal" aria-labelledby="academy-modal-title" data-testid={testId}
+      onCancel={(event) => { event.preventDefault(); if (!busy) onClose(); }}
+      onKeyDown={(event) => { if (event.key === "Tab" || event.key === "Escape") event.stopPropagation(); }}>
+      <form onSubmit={onSubmit ?? ((event) => event.preventDefault())}>
+        <header className="academy-modal-header">
+          <h2 id="academy-modal-title">{title}</h2>
+          <button type="button" className="academy-close" disabled={busy} onClick={onClose} aria-label="关闭弹窗">×</button>
+        </header>
+        {children}
+      </form>
+    </dialog>
+  );
+}
+
+/**
+ * @param {{ state: ModalState, roles: AcademyRole[], installed: ResourceEntry[], onClose: () => void,
+ *   onInstall: (result: InstallResult) => void, onRoleSave: (role: AcademyRole) => void }} props
+ */
+export function AcademyModal({ state, roles, installed, onClose, onInstall, onRoleSave }) {
+  const submitting = useRef(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const existingRole = state.kind === "edit" ? state.role : null;
+  const [assigned, setAssigned] = useState(() => {
+    const initial = new Map(existingRole?.resources.map((resource) => [resourceGroupId(resource), resource]));
+    if (state.kind === "edit" && state.assign) initial.set(resourceGroupId(state.assign), state.assign);
+    return initial;
+  });
+  const activationKey = state.kind === "activate" && !roles.some(({ key }) => key === state.entry.id) ? state.entry.id : "";
 
   /** @param {React.FormEvent<HTMLFormElement>} event */
   async function submit(event) {
@@ -105,15 +129,9 @@ export function AcademyModal({ state, roles, installed, onClose, onInstall, onRo
   const dialogKind = state.kind === "edit" && !existingRole ? "create" : state.kind;
 
   return (
-    <dialog ref={ref} className="academy-modal" aria-labelledby="academy-modal-title" data-testid={`academy-${dialogKind}-dialog`}
-      onCancel={(event) => { event.preventDefault(); if (!busy) onClose(); }}
-      onKeyDown={(event) => { if (event.key === "Tab" || event.key === "Escape") event.stopPropagation(); }}>
-      <form onSubmit={(event) => void submit(event)}>
-        <header className="academy-modal-header">
-          <h2 id="academy-modal-title">{title}</h2>
-          <button type="button" className="academy-close" disabled={busy} onClick={onClose} aria-label="关闭弹窗">×</button>
-        </header>
+    <AcademyDialog title={title} testId={`academy-${dialogKind}-dialog`} onClose={onClose} busy={busy} onSubmit={submit}>
         <div className="academy-modal-body">
+          {state.kind === "edit" && state.assign && <p>已选中「{state.assign.name}」{state.assign.version}，保存角色后生效。</p>}
           {state.kind === "install" && (
             <>
               <p><strong>{state.entry.name}</strong> · {KIND_LABELS[state.entry.kind]} · <code>{state.entry.version}</code></p>
@@ -168,8 +186,7 @@ export function AcademyModal({ state, roles, installed, onClose, onInstall, onRo
             {busy ? "处理中…" : action}
           </button>
         </footer>
-      </form>
-    </dialog>
+    </AcademyDialog>
   );
 }
 
@@ -203,7 +220,7 @@ function RoleResources({ installed, assigned, disabled, onChange }) {
         if (!resource) return null;
         return (
           <label className="academy-assignment" key={key}>
-            <span>{first?.name ?? resource.id}<small>{KIND_LABELS[resource.kind]}</small></span>
+            <span>{first?.name ?? resource.id}<small>{KIND_LABELS[resource.kind]}{first?.origin ? " · 第三方" : ""}</small></span>
             <select className="academy-input" data-testid="academy-role-resource" data-resource-id={key} value={selectedId}
               onChange={(event) => {
                 const next = new Map(assigned);

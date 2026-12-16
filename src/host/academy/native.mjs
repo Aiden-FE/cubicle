@@ -5,6 +5,7 @@ import {
 } from "./catalog.mjs";
 import { createLocalAcademy } from "./local-resources.mjs";
 import { createAcademyRoles } from "./native-roles.mjs";
+import { createSkillImporter } from "./skill-import.mjs";
 
 export { ACADEMY_CATALOG_URL };
 
@@ -15,6 +16,7 @@ export { ACADEMY_CATALOG_URL };
 export function createAcademy({ dataDir, store, piVersion = "1.8.0", fetch: fetcher = globalThis.fetch }) {
   const local = createLocalAcademy(dataDir);
   const roles = createAcademyRoles(local, piVersion);
+  const importer = createSkillImporter(local, fetcher);
   /** @type {CatalogEntry[]} */
   let catalog = [];
   /** @type {string | null} */
@@ -131,5 +133,11 @@ export function createAcademy({ dataDir, store, piVersion = "1.8.0", fetch: fetc
     return role;
   }
 
-  return { snapshot, refresh, install, ...roles, saveRole };
+  /** @param {unknown} payload */
+  function installSkill(payload) {
+    const entry = importer.installSkill(payload);
+    return { ...entry, key: resourceKey(entry), ok: true, echo: `已安装 ${entry.name} ${entry.version}`, snapshot: view() };
+  }
+
+  return { snapshot, refresh, install, previewSkill: importer.previewSkill, installSkill, ...roles, saveRole };
 }

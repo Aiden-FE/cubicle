@@ -966,6 +966,19 @@ export function createService({ store, hostInfo, runManager, git, duty, academy,
       return { payload: { role }, event: { reason: "academy.role.save", roleKey: role.key } };
     },
 
+    async "academy.skill.github"(payload) {
+      return { payload: await requireAcademy().previewSkill("github", payload) };
+    },
+
+    async "academy.skill.local"(payload) {
+      return { payload: await requireAcademy().previewSkill("local", /** @type {{ directory?: unknown }} */ (payload)?.directory) };
+    },
+
+    "academy.skill.install"(payload) {
+      const result = requireAcademy().installSkill(payload);
+      return { payload: result, event: { reason: "academy.install" } };
+    },
+
     async "academy.install"(payload) {
       const result = await requireAcademy().install(payload);
       return { payload: result, event: { reason: "academy.install" } };
