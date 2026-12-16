@@ -11,6 +11,7 @@ import { Switcher } from "./Switcher.jsx";
  *
  * @param {{
  *   snapshot: import("./App.jsx").OfficeSnapshotData | null,
+ *   onSettings: (level:string) => void,
  *   onChanged: () => Promise<void> | void,
  *   benchOpen: boolean,
  *   onToggleBench: () => void,
@@ -22,11 +23,11 @@ import { Switcher } from "./Switcher.jsx";
  *   onToggleAcademy: () => void,
  * }} props
  */
-export function LeftRail({ snapshot, onChanged, benchOpen, onToggleBench, rosterOpen, onToggleRoster, dutyOpen, onToggleDuty, academyOpen, onToggleAcademy }) {
+export function LeftRail({ snapshot, onSettings, onChanged, benchOpen, onToggleBench, rosterOpen, onToggleRoster, dutyOpen, onToggleDuty, academyOpen, onToggleAcademy }) {
   return (
     <nav className="left-rail" data-testid="left-rail" aria-label="主界面左轨">
       <div className="rail-switcher">
-        <Switcher snapshot={snapshot} onChanged={onChanged} />
+        <Switcher onSettings={onSettings} snapshot={snapshot} onChanged={onChanged} />
       </div>
       {/* 只有入口列滚动：切换器必须留在滚动容器外，否则它向右弹出的
           公司/项目组面板会被滚动容器的 overflow 裁掉（只剩 4px）。 */}

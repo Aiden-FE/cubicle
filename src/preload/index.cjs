@@ -145,9 +145,9 @@ contextBridge.exposeInMainWorld("cubicle", {
     return ipcRenderer.invoke("cubicle:pick-workspace-folder");
   },
 
-  /** @param {string} workspaceRoot @returns {Promise<{initialized: boolean, error?: string}>} */
-  confirmInitializeWorkspace(workspaceRoot) {
-    return ipcRenderer.invoke("cubicle:confirm-initialize-workspace", workspaceRoot);
+  /** @param {string} workspaceRoot @param {unknown} [scope] @returns {Promise<{initialized: boolean, error?: string}>} */
+  confirmInitializeWorkspace(workspaceRoot, scope) {
+    return ipcRenderer.invoke("cubicle:confirm-initialize-workspace", workspaceRoot, scope);
   },
 
   /** @param {number} groupId @returns {Promise<string>} */

@@ -51,7 +51,10 @@ await mkdir(outDir, { recursive: true });
 await mkdir(path.join(dataDir, "engines", "pi"), { recursive: true });
 await writeFile(path.join(dataDir, "engines", "pi", "models.json"), "{not-json", "utf8");
 
+/** @type {boolean[]} */
+const projectRequests = [];
 const mock = await startResponsesFixture({
+  observeAuth: header => projectRequests.push(header === "Bearer e2e-project-key"),
   planner: () => ({ items: [{ type: "message", chunks: ["收到，模型连接正常。"] }] }),
 });
 
@@ -92,11 +95,12 @@ try {
       snapshot?.reasoningEffort === "high",
     detail: JSON.stringify(snapshot),
   });
-  const derived = JSON.parse(await readFile(path.join(dataDir, "engines", "pi", "models.json"), "utf8"));
-  const provider = derived.providers?.["e2e-pi-gateway"];
+  const layer = String(db.prepare("SELECT value FROM meta WHERE key = 'settings:global'").get()?.value);
+  const provider = JSON.parse(layer).providers[0];
   proof.push({
-    name: "pi 派生模型配置使用设置中的 Responses 供应商",
-    ok: provider?.api === "openai-responses" && provider?.baseUrl === mock.baseUrl && provider?.models?.some((/** @type {{id: string}} */ model) => model.id === "cubicle-pi-model"),
+    name: "供应商连接已保存，密钥加密且未写入共享 pi 文件",
+    ok: !existsSync(path.join(dataDir, "engines", "pi", "models.json")) && !layer.includes("e2e-pi-key") &&
+      provider?.protocol === "openai-responses" && provider?.baseUrl === mock.baseUrl && provider?.models?.some((/** @type {{id: string}} */ model) => model.id === "cubicle-pi-model"),
   });
   db.close();
 } catch (err) {
@@ -131,6 +135,11 @@ if (firstOk) {
   proof.push({
     name: "编辑后的提示词进入 pi Responses 请求的系统指令，重启续聊后仍生效",
     ok: mock.requests.filter((entry) => entry.systemText.includes("CUBICLE-EMPLOYEE-PROMPT-14")).length >= 3,
+  });
+  proof.push({
+    name: "全局测试后，项目组测试、对话、工单和重启续跑都使用项目组凭据",
+    ok: projectRequests.length >= 5 && !projectRequests[0] && projectRequests.slice(1).every(Boolean),
+    detail: JSON.stringify(projectRequests),
   });
   await writeFile(path.join(outDir, "proof.json"), `${JSON.stringify(proof, null, 2)}\n`, "utf8");
   for (const entry of proof) console.log(`  ${entry.ok ? "ok  " : "FAIL"}  ${entry.name}${entry.detail ? ` — ${entry.detail}` : ""}`);

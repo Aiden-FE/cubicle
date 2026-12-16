@@ -1,9 +1,9 @@
 /**
  * Engine-agnostic model library (ticket 14).
  *
- * One plain-text file — `<dataDir>/settings/models.json` — is the single
- * source of truth for provider connections and model capabilities. The host
- * derives the built-in pi model configuration from it.
+ * Shared validation, model resolution and legacy file helpers. The packaged
+ * host migrates the old file into encrypted scoped settings and registers the
+ * selected provider in memory for each pi session.
  *
  * Secrets never leave the host: renderer-facing reads return only a masked
  * key. The file is written atomically with 0600 permissions.
@@ -123,7 +123,7 @@ function normalizeReasoningLevels(value) {
  * @param {string} fallbackId
  * @returns {LibraryModel | null}
  */
-function normalizeModel(value, fallbackId = "") {
+export function normalizeModel(value, fallbackId = "") {
   const raw = asObject(value);
   const id = String(raw.id ?? fallbackId).trim();
   if (id.length === 0) return null;
@@ -250,7 +250,7 @@ function writeAtomic(file, content, mode) {
  * @param {string} dataDir
  * @param {ModelLibrary} library
  */
-function writeModelLibrary(dataDir, library) {
+export function writeModelLibrary(dataDir, library) {
   const normalized = normalizeLibrary(library);
   fixDefaults(normalized);
   const file = modelLibraryPath(dataDir);
@@ -273,7 +273,7 @@ function slugify(name) {
  * @param {string} desired
  * @param {string} [except]
  */
-function uniqueProviderKey(library, desired, except) {
+export function uniqueProviderKey(library, desired, except) {
   const base = slugify(desired);
   let candidate = base;
   let n = 2;
@@ -284,7 +284,7 @@ function uniqueProviderKey(library, desired, except) {
 }
 
 /** @param {string} value */
-function validateUrl(value) {
+export function validateUrl(value) {
   let url;
   try {
     url = new URL(value);
@@ -419,7 +419,7 @@ export function resolveModelForManifest(library, engine, manifest = {}) {
   const providerKey = typeof manifest.provider === "string" ? manifest.provider.trim() : "";
   const modelValue = typeof manifest.model === "string" ? manifest.model.trim() : "";
   if (modelValue && modelValue !== "default") {
-    if (modelValue.includes("/")) {
+    if (modelValue.includes("/") && (!providerKey || modelValue.startsWith(providerKey + "/"))) {
       explicit = findModelByRef(library, modelValue);
     } else if (providerKey) {
       explicit = findModelByRef(library, modelRef(providerKey, modelValue));
@@ -442,7 +442,7 @@ export function resolveModelForManifest(library, engine, manifest = {}) {
     if (!explicit) {
       throw appError(
         "engine_model_missing",
-        `${engine} 找不到员工指定的模型「${providerKey ? `${providerKey}/` : ""}${modelValue}」（模型库）`,
+        `${engine} 找不到员工指定的模型「${providerKey ? `${providerKey}/` : ""}${modelValue}」，请在员工设置中重新选择模型。`,
       );
     }
   }

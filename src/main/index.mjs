@@ -20,9 +20,9 @@ import { createSingleInstanceGuard, focusMainWindow } from "./single-instance.mj
 import { readPackageVersion, resolveAboutVersion } from "./app-version.mjs";
 import { recordHostPid, sweepCrashResidue } from "./crash-residue.mjs";
 import { registerAppUpdates } from "./update-ipc.mjs";
-import { openNetworkSettings } from "./network-settings.mjs";
 import { mcpVaultKey } from "./mcp-vault.mjs";
 import { registerRolePackageIpc } from "./role-package-ipc.mjs";
+import { openNetworkSettings } from "./network-settings.mjs";
 import { RENDERER_METHODS } from "../shared/ipc-methods.mjs";
 import { createInvoke, createEvent, createReply, createErrorReply, parseEnvelope, TOPICS } from "../shared/envelope.mjs";
 
@@ -342,7 +342,7 @@ ipcMain.handle("cubicle:pick-skill-folder", async (event) => {
 
 let workspaceInitializationPending = false;
 
-ipcMain.handle("cubicle:confirm-initialize-workspace", async (event, workspaceRoot) => {
+ipcMain.handle("cubicle:confirm-initialize-workspace", async (event, workspaceRoot, scope) => {
   const owner = mainWindow;
   const frame = event.senderFrame;
   if (!owner || owner.isDestroyed() || frame !== owner.webContents.mainFrame) {
@@ -383,7 +383,7 @@ ipcMain.handle("cubicle:confirm-initialize-workspace", async (event, workspaceRo
     if (currentDirectory === null || path.relative(directory, currentDirectory) !== "") {
       return { initialized: false, error: "工作区目录已变更，请重新选择目录" };
     }
-    await invokeHost("projectGroup.initWorkspace", { workspaceRoot: directory });
+    await invokeHost("projectGroup.initWorkspace", { workspaceRoot: directory, scope });
     return { initialized: true };
   } catch (err) {
     const message = err instanceof Error ? err.message : "";

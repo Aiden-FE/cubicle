@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import { VariablesPanel, CredentialsPanel, sourceName } from "./ScopedPanels.jsx";
 import { AboutPanel } from "./AboutPanel.jsx";
 import { ModelsPanel } from "./ModelsPanel.jsx";
 import { NetworkSettingsPanel } from "./NetworkSettingsPanel.jsx";
@@ -9,6 +10,8 @@ const TABS = [
   { key: "appearance", label: "外观" },
   { key: "models", label: "模型" },
   { key: "network", label: "网络" },
+  { key: "variables", label: "环境变量" },
+  { key: "credentials", label: "MCP 凭据" },
   { key: "git", label: "Git" },
   { key: "about", label: "关于" },
 ];
@@ -18,14 +21,22 @@ const TABS = [
  * Appearance, model connections, and About share this modal.
  *
  * @param {{
+ *   snapshot: import("./App.jsx").OfficeSnapshotData | null,
+ *   initialLevel: string,
  *   viewPrefs: { plate: boolean },
  *   setViewPref: (key: "plate", value: boolean) => void,
  *   status: { state?: string, pid?: number, dataDir?: string },
  *   onClose: () => void,
  * }} props
  */
-export function SettingsModal({ viewPrefs, setViewPref, status, onClose }) {
+export function SettingsModal({ snapshot, initialLevel, viewPrefs, setViewPref, status, onClose }) {
+  const [level, setLevel] = useState(initialLevel);
+  const company = snapshot?.companies.find(c => c.id === snapshot.activeCompanyId);
+  const group = snapshot?.groups.find(g => g.id === snapshot.activeGroupId);
+  const scope = { companyId: level !== "global" ? company?.id : undefined, groupId: level === "group" ? group?.id : undefined };
+  const shared = ["variables", "git", "credentials", "models"];
   const [tab, setTab] = useState(() => {
+    if (initialLevel !== "global") return "variables";
     try {
       const saved = window.localStorage.getItem(SETTINGS_TAB_KEY);
       return TABS.some((entry) => entry.key === saved) ? String(saved) : "appearance";
@@ -58,7 +69,13 @@ export function SettingsModal({ viewPrefs, setViewPref, status, onClose }) {
         <header className="settings-header">
           <div>
             <div className="settings-title">设置</div>
-            <div className="settings-subtitle">与当前公司/项目组无关的全局配置</div>
+            <div className="settings-subtitle">{level === "global" ? "全局凭据默认供所有公司使用" : level === "company" ? company?.name : company?.name + " / " + group?.name}</div>
+          </div>
+          <div className="scope-picker" aria-label="配置层级">
+            {["global", "company", "group"].map((key, i) => <button key={key} type="button" data-testid={"scope-" + key}
+              disabled={i === 1 ? !company : i === 2 && !group} aria-pressed={level === key}
+              onClick={() => { setLevel(key); if (i && !shared.includes(tab)) setTab("variables"); }}>
+              {["全局", "公司", "项目组"][i]}</button>)}
           </div>
           <button type="button" className="settings-close" data-testid="settings-close" aria-label="关闭设置" onClick={onClose}>
             ✕
@@ -74,7 +91,7 @@ export function SettingsModal({ viewPrefs, setViewPref, status, onClose }) {
 
         <div className="settings-body">
           <nav className="settings-tabs" role="tablist" aria-label="设置分区">
-            {TABS.map((entry) => (
+            {TABS.filter(item => level === "global" || shared.includes(item.key)).map((entry) => (
               <button
                 key={entry.key}
                 type="button"
@@ -91,7 +108,7 @@ export function SettingsModal({ viewPrefs, setViewPref, status, onClose }) {
             ))}
           </nav>
 
-          <section className="settings-content" role="tabpanel" id={`settings-panel-${tab}`} aria-labelledby={`settings-tab-${tab}`} data-testid={`settings-panel-${tab}`}>
+          <section key={level} className="settings-content" role="tabpanel" id={`settings-panel-${tab}`} aria-labelledby={`settings-tab-${tab}`} data-testid={`settings-panel-${tab}`}>
             {tab === "appearance" ? (
               <div className="settings-appearance" data-testid="appearance-panel">
                 <div className="settings-section-head">
@@ -114,9 +131,11 @@ export function SettingsModal({ viewPrefs, setViewPref, status, onClose }) {
                 </label>
               </div>
             ) : null}
-            {tab === "models" ? <ModelsPanel /> : null}
+            {tab === "models" ? <ModelsPanel scope={scope} /> : null}
             {tab === "network" ? <NetworkSettingsPanel /> : null}
-            {tab === "git" ? <GitSettingsPanel /> : null}
+            {tab === "git" ? <GitSettingsPanel scope={scope} /> : null}
+            {tab === "variables" && <VariablesPanel scope={scope} />}
+            {tab === "credentials" && <CredentialsPanel scope={scope} />}
             {tab === "about" ? <AboutPanel embedded /> : null}
           </section>
         </div>
@@ -125,7 +144,15 @@ export function SettingsModal({ viewPrefs, setViewPref, status, onClose }) {
   );
 }
 
-function GitSettingsPanel() {
+/** @param {{scope:object}} props */
+function GitSettingsPanel({ scope }) {
+  const [source, setSource] = useState("");
+  const [own, setOwn] = useState(false);
+  /** @param {any} data */
+  function update(data) {
+    setSource(sourceName(data.identitySource));
+    setOwn(data.current !== "global" && data.current === data.identitySource);
+  }
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [pending, setPending] = useState(true);
@@ -134,8 +161,9 @@ function GitSettingsPanel() {
 
   useEffect(() => {
     let active = true;
-    window.cubicle.invoke("settings.gitIdentity.get").then((payload) => {
+    window.cubicle.invoke("settings.scoped.get", { scope }).then((payload) => {
       if (!active) return;
+      update(payload);
       const { identity } = /** @type {{ identity: { name: string, email: string } }} */ (payload);
       setName(identity.name);
       setEmail(identity.email);
@@ -149,13 +177,14 @@ function GitSettingsPanel() {
     return () => { active = false; };
   }, []);
 
-  /** @param {React.FormEvent<HTMLFormElement>} event */
-  async function save(event) {
+  /** @param {React.SyntheticEvent} event */
+  async function save(event, clear = false) {
     event.preventDefault();
     setPending(true);
     setMessage("");
     try {
-      const payload = await window.cubicle.invoke("settings.gitIdentity.set", { name, email });
+      const payload = await window.cubicle.invoke("settings.scoped.set", { scope, kind: "git", name, email, clear });
+      update(payload);
       const { identity } = /** @type {{ identity: { name: string, email: string } }} */ (payload);
       setName(identity.name);
       setEmail(identity.email);
@@ -173,7 +202,7 @@ function GitSettingsPanel() {
     <form className="personnel-stack" data-testid="git-settings" onSubmit={(event) => void save(event)}>
       <div className="settings-section-head">
         <div>
-          <div className="settings-section-title">Git 提交身份</div>
+          <div className="settings-section-title">Git 提交身份 · {source}</div>
           <div className="settings-section-hint">项目已配置完整的姓名和邮箱时优先使用项目身份，其余提交使用这里的设置。</div>
         </div>
       </div>
@@ -184,6 +213,7 @@ function GitSettingsPanel() {
         <input data-testid="git-identity-email" value={email} required disabled={pending} onChange={(event) => setEmail(event.target.value)} />
       </label>
       <button type="submit" className="personnel-button personnel-primary" data-testid="git-identity-save" disabled={pending || !name.trim() || !email.trim()}>保存</button>
+      {own && <button type="button" className="settings-secondary" disabled={pending} onClick={event => void save(event, true)}>恢复继承</button>}
       {message ? <p role={failed ? "alert" : "status"}>{message}</p> : null}
     </form>
   );

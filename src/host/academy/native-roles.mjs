@@ -211,8 +211,8 @@ export function createAcademyRoles(local, piVersion, connectors, listRosterRoles
     return { ...pin, resources, ...(pin.mcpGrants ? { mcpGrants: retainMcpGrants(pin.mcpGrants, resources) } : {}) };
   }
 
-  /** @param {RoleLike} role @param {Selection} [current] @param {number} [companyId] */
-  async function employeeCatalog(role, current, companyId) {
+  /** @param {RoleLike} role @param {Selection} [current] @param {number} [companyId] @param {{groupId?:number, env?:NodeJS.ProcessEnv}} [context] */
+  async function employeeCatalog(role, current, companyId, context) {
     const { persona: systemPrompt, tools, resources, mcpGrants } = candidatePin(role, current);
     const pinned = current?.academy ? readPin(current.academy).resources : undefined;
     /** @param {ResourceRef} ref @param {string[] | undefined} selection @returns {ResourceOption} */
@@ -225,11 +225,11 @@ export function createAcademyRoles(local, piVersion, connectors, listRosterRoles
         if (entry.pi) requirePiVersion(entry.pi, piVersion);
         let setup;
         if (ref.kind === "mcp") {
-          const detail = connectors && companyId ? connectors.inspect(ref, companyId) : null;
+          const detail = connectors && companyId ? connectors.inspect(ref, companyId, context) : null;
           setup = [
             !mcpGrants?.[ref.id]?.tools.length && "请在学院为角色选择 MCP 工具",
             detail && mcpRuntimeProblem(detail.server),
-            detail?.bindings.some(({ ready }) => !ready) && "请在学院为当前公司配置凭据",
+            detail?.bindings.some(({ ready }) => !ready) && "请在设置中检查当前项目组的 MCP 凭据",
           ].filter(Boolean).join(" · ");
         }
         return { ...base, label: entry.name, unavailable: false, ...(setup ? { setup } : {}) };

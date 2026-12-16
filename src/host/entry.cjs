@@ -14,11 +14,14 @@ async function main() {
 
   /** @type {Buffer | undefined} */
   let vaultKey;
+  /** @type {(() => void) | undefined} */
+  let migrate;
   /** @param {{ data: { type?: string, key?: string | null } }} event */
   function receiveVaultKey(event) {
     if (event.data?.type !== "mcp-vault-key") return;
     process.parentPort.off("message", receiveVaultKey);
     if (event.data.key) vaultKey = Buffer.from(event.data.key, "hex");
+    migrate?.();
   }
   process.parentPort.on("message", receiveVaultKey);
 
@@ -42,7 +45,7 @@ async function main() {
     { taskPrompt },
     { createAcademy },
     { parseEnvelope, createEvent, TOPICS },
-    { readModelLibrary, writePiModels },
+    { createScopedSettings },
   ] = await Promise.all([
     import("./store.mjs"),
     import("./service.mjs"),
@@ -55,18 +58,16 @@ async function main() {
     import("./task/playbook.mjs"),
     import("./academy/native.mjs"),
     import("../shared/envelope.mjs"),
-    import("./models/library.mjs"),
+    import("./scoped-settings.mjs"),
   ]);
 
   const store = openStore({ dataDir });
-  // Derive the built-in pi configuration from the model library.
-  try {
-    const library = readModelLibrary(store.dataDir);
-    writePiModels(store.dataDir, library);
-  } catch {
-    // A corrupt library must not keep the office from booting; the settings
-    // page reports the load error and adapters fail with 未配置模型.
-  }
+  const settings = createScopedSettings(store, () => vaultKey);
+  migrate = () => {
+    try { settings.migrate(); }
+    catch { process.stderr.write("Model credential migration pending.\n"); }
+  };
+  migrate();
   const hostInfo = {
     pid: process.pid,
     startedAt: new Date().toISOString(),
@@ -93,6 +94,8 @@ async function main() {
   const runManager = createRunManager({
     store,
     taskWorktrees,
+    settings,
+    snapshotBindings: academy.connectors.snapshotBindings,
     gitExecution: true,
     getAdapter: (engine) => engine === "pi" ? piAdapter : null,
     assemble: ({ employee, engine }) => academy.assemble({
@@ -118,6 +121,7 @@ async function main() {
   });
 
   const service = createService({
+    settings,
     store,
     hostInfo,
     runManager,

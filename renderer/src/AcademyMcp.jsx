@@ -9,7 +9,7 @@ import { resourceVersionId, sourceLabel } from "./academy-resource-ref.js";
 /** @typedef {{transport: "stdio", command: string, args: string[], env?: Record<string,string> }
  *   | {transport: "http", url: string, headers?: Record<string,string>}} McpServer */
 /** @typedef {{name: string, description: string}} McpTool */
-/** @typedef {{name: string, ready: boolean, mode: "local" | "env" | null, variable: string | null}} Binding */
+/** @typedef {{name: string, source?: string, ready: boolean, mode: "local" | "env" | null, variable: string | null}} Binding */
 /** @typedef {{entry: ResourceEntry, server: McpServer, tools: McpTool[], canEncrypt: boolean, bindings: Binding[]}} McpDetails */
 /** @typedef {{label: string, error: string} | {label: string, entry: ResourceEntry, server: McpServer,
  *   credentialNames: string[], localSecrets: string[]}} PreviewItem */
@@ -205,7 +205,7 @@ function McpDetail({ entry, company, roles, onAssign, onClose, onEdit }) {
           <h3>「{company.name}」的凭据</h3>
           {detail.bindings.length === 0 && <p className="academy-limit">这个连接器无需配置凭据。</p>}
           {detail.bindings.map((item) => <div className="academy-mcp-binding" key={item.name}>
-            <span><strong>{item.name}</strong><small>{item.ready ? (item.mode === "env" ? `环境变量 ${item.variable}` : "已加密保存") : "待配置"}</small></span>
+            <span><strong>{item.name}</strong><small>{item.source === "global" && item.mode ? "继承全局 · " : ""}{item.ready ? (item.mode === "env" ? `环境变量 ${item.variable}` : "已加密保存") : "待配置"}</small></span>
             <button type="button" className="academy-button" disabled={busy}
               onClick={() => { setBinding(item); setMode(item.mode ?? (detail.canEncrypt ? "local" : "env")); }}>{item.ready ? "更换" : "配置"}</button>
           </div>)}
@@ -213,7 +213,7 @@ function McpDetail({ entry, company, roles, onAssign, onClose, onEdit }) {
             <label>绑定方式<select className="academy-input" value={mode}
               onChange={(event) => setMode(/** @type {typeof mode} */ (event.target.value))}>
               <option value="env">环境变量引用</option><option value="local" disabled={!detail.canEncrypt}>加密保存到本机</option>
-              {binding.mode && <option value="clear">解除绑定</option>}
+              {binding.mode && binding.source !== "global" && <option value="clear">移除本级绑定</option>}
             </select></label>
             {mode !== "clear" && <label>{mode === "env" ? "环境变量名" : "凭据值"}
               <input key={mode} type={mode === "env" ? "text" : "password"} name="credential" className="academy-input" required

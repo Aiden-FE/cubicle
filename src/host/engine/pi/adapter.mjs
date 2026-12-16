@@ -4,7 +4,8 @@
  * Runs the pi coding-agent SDK inside the AgentHost (utilityProcess), with
  * every path pinned inside the application's private data directory:
  *
- *   engines/pi/models.json      BYOK model config (never reads ~/.pi)
+ *   Model connections are registered in memory per execution. Standalone
+ *   adapters without scoped settings retain the legacy models.json reader.
  *   engines/pi/auth.json        optional BYOK auth store
  *   engines/pi/employee-<id>/   agent dir + session dir + workspace
  *
@@ -33,7 +34,7 @@ import path from "node:path";
 
 import { appError } from "../../../shared/apperror.mjs";
 import { EMPLOYEE_TOOL_CATALOG } from "../../../shared/employee-tools.mjs";
-import { readModelLibrary, resolveModelForManifest } from "../../models/library.mjs";
+import { derivePiModels, readModelLibrary, resolveModelForManifest } from "../../models/library.mjs";
 import { readAcademyMcpDocSync, renderPiMcpJson, resolveMcpEnv } from "../../academy/neo-mcp.mjs";
 import { withoutInheritedGitEnvironment } from "../../git/runtime.mjs";
 import { employeeToolOverride } from "../employee-tools.mjs";
@@ -133,19 +134,19 @@ export function createPiAdapter({ dataDir, moduleImporter, resolveMcp }) {
   }
 
   /**
-   * @param {{ employee: any, session: EmployeeSessionRow, instructions?: string, assembly?: import("../run-manager.mjs").AcademyAssembly | null, toolEnv?: NodeJS.ProcessEnv, onEvent: (event: NormalizedEvent) => void }} input
+   * @param {{ employee: any, session: EmployeeSessionRow, instructions?: string, assembly?: import("../run-manager.mjs").AcademyAssembly | null, toolEnv?: NodeJS.ProcessEnv, bindings?: Record<string,unknown>, config?: ReturnType<ReturnType<import("../../scoped-settings.mjs").createScopedSettings>["runtime"]>, onEvent: (event: NormalizedEvent) => void }} input
    * @returns {Promise<{ prompt(text: string): Promise<void>, abort(): Promise<void>, retire(): Promise<void>, sessionFile(): string | null }>}
    */
-  async function open({ employee, session, instructions = employeeInstructions(employee), assembly, toolEnv, onEvent }) {
+  async function open({ employee, session, instructions = employeeInstructions(employee), assembly, toolEnv, config, bindings, onEvent }) {
     const pins = /** @type {Record<string, any>} */ (employee?.roleSnapshot ?? {});
     const roleManifest = /** @type {Record<string, any>} */ (employee?.role?.manifest ?? {});
     const override = employeeToolOverride(employee, "pi");
 
     const engineRoot = path.join(dataDir, "engines", "pi");
     const modelsPath = path.join(engineRoot, "models.json");
-    const library = readModelLibrary(dataDir);
+    const library = config?.library ?? readModelLibrary(dataDir);
     const resolved = resolveModelForManifest(library, "pi", pins);
-    if (!existsSync(modelsPath)) {
+    if (!config && !existsSync(modelsPath)) {
       throw appError(
         "engine_not_configured",
         "pi 的派生模型配置还没生成：去「设置 → 模型」保存一次模型。",
@@ -157,11 +158,19 @@ export function createPiAdapter({ dataDir, moduleImporter, resolveMcp }) {
 
     // Created per open so a model-library edit lands on the next conversation.
     const modelRuntime = await pi.ModelRuntime.create({
-      modelsPath,
+      modelsPath: config ? null : modelsPath,
       authPath,
       allowModelNetwork: false,
       refreshOnCreate: false,
     });
+    if (config) {
+      const provider = resolved.provider;
+      if (!provider.apiKey) throw appError("model_key_missing", "请在设置中修复供应商密钥 " + provider.displayName);
+      const definition = /** @type {any} */ (derivePiModels({ ...library, providers: [provider] })?.providers[provider.key]);
+      delete definition.apiKey;
+      modelRuntime.registerProvider(provider.key, definition);
+      await modelRuntime.setRuntimeApiKey(provider.key, provider.apiKey);
+    }
     const model = pickModel(modelRuntime, resolved.ref);
 
     // Resume story (decision 14 lifecycle): re-open the stored session file;
@@ -220,7 +229,7 @@ export function createPiAdapter({ dataDir, moduleImporter, resolveMcp }) {
     /** @type {(() => void) | undefined} */
     let stopPrompt;
     const mcp = await prepareMcp({ connectors: assembly?.mcpConnectors ?? [], cwd: session.workspaceDir,
-      companyId: employee.companyId, resolve: resolveMcp, onDisconnect(name, required) {
+      companyId: employee.companyId, resolve: resolveMcp && ((ref, id) => resolveMcp(ref, id, { groupId: config?.scope.groupId, env: config?.env, bindings })), onDisconnect(name, required) {
         const message = `${name} 已断开。${required ? "请修复连接后继续执行。" : "其余能力仍可使用。"}`;
         const code = required ? "academy_mcp_required_unavailable" : "academy_mcp_optional_unavailable";
         onEvent({ type: "error", code, message });
@@ -264,11 +273,13 @@ export function createPiAdapter({ dataDir, moduleImporter, resolveMcp }) {
       };
 
       const selectedShells = toolSelection ?? [defaultShell];
+      const toolNames = new Set(Object.keys(toolEnv ?? {}).map(name => name.toUpperCase()));
       /** @param {import("@earendil-works/pi-coding-agent").BashSpawnContext} context */
       const spawnHook = (context) => ({
         ...context,
         env: {
-          ...withoutInheritedGitEnvironment(context.env),
+          ...Object.fromEntries(Object.entries(withoutInheritedGitEnvironment(context.env))
+            .filter(([key]) => process.platform !== "win32" || !toolNames.has(key.toUpperCase()))),
           ...toolEnv,
         },
       });

@@ -18,7 +18,7 @@ export function credentialNames(server) {
 export function createMcpCredentials(local, keySource, env) {
   const getKey = () => typeof keySource === "function" ? keySource() : keySource;
   const read = () => record(local.stateFile(stateFile, stateLimit)) ?? {};
-  /** @param {number} companyId @param {string} connectorId @param {string} name */
+  /** @param {number|string} companyId @param {string} connectorId @param {string} name */
   const bindingKey = (companyId, connectorId, name) => JSON.stringify([companyId, connectorId, name]);
 
   /** @param {Record<string, unknown>} state @param {string} id */
@@ -31,9 +31,9 @@ export function createMcpCredentials(local, keySource, env) {
   }
 
   /** @param {Record<string, unknown>} state @param {string} id */
-  function get(state, id) {
+  function get(state, id, variables = env) {
     const stored = binding(state, id);
-    if (stored?.mode === "env") return env[stored.value];
+    if (stored?.mode === "env") return variables[stored.value];
     const key = getKey();
     if (stored?.mode === "local" && key?.length === 32) {
       try {
@@ -49,7 +49,7 @@ export function createMcpCredentials(local, keySource, env) {
     return undefined;
   }
 
-  /** @param {number} companyId @param {{connectorId: string, name: string, mode: "env" | "local" | "clear", value?: unknown}[]} changes */
+  /** @param {number|string} companyId @param {{connectorId: string, name: string, mode: "env" | "local" | "clear", value?: unknown}[]} changes */
   function set(companyId, changes) {
     if (!changes.length) return;
     const state = read();
@@ -75,24 +75,33 @@ export function createMcpCredentials(local, keySource, env) {
     local.writeState(stateFile, state);
   }
 
-  /** @param {number} companyId @param {string} connectorId @param {McpServer} server */
-  function inspect(companyId, connectorId, server) {
+  /** @typedef {{ groupId?: number, env?: NodeJS.ProcessEnv, bindings?:Record<string, unknown> }} Context */
+  /** @param {Record<string,unknown>} state @param {number} companyId @param {string} connectorId @param {string} name @param {Context} context */
+  function effective(state, companyId, connectorId, name, context) {
+    const keys = [...(context.groupId ? ["group:" + context.groupId] : []), companyId, 0];
+    const source = keys.find(key => Object.hasOwn(state, bindingKey(key, connectorId, name))) ?? keys[0];
+    const id = bindingKey(source, connectorId, name);
+    return { id, source: typeof source === "string" ? source : source ? "company:" + source : "global" };
+  }
+
+  /** @param {number} companyId @param {string} connectorId @param {McpServer} server @param {Context} [context] */
+  function inspect(companyId, connectorId, server, context = {}) {
     const state = read();
     return credentialNames(server).map((name) => {
-      const id = bindingKey(companyId, connectorId, name);
+      const { id, source } = effective(state, companyId, connectorId, name, context);
       const stored = binding(state, id);
-      return { name, mode: stored?.mode ?? null, ready: Boolean(get(state, id)), variable: stored?.mode === "env" ? stored.value : null };
+      return { name, source, mode: stored?.mode ?? null, ready: Boolean(get(state, id, context.env)), variable: stored?.mode === "env" ? stored.value : null };
     });
   }
 
-  /** @param {number} companyId @param {string} connectorId @param {McpServer} server @param {string} [label] */
-  function resolve(companyId, connectorId, server, label = connectorId) {
-    const state = read();
+  /** @param {number} companyId @param {string} connectorId @param {McpServer} server @param {string} [label] @param {Context} [context] */
+  function resolve(companyId, connectorId, server, label = connectorId, context = {}) {
+    const state = context.bindings ?? read();
     /** @param {Record<string, string> | undefined} entries */
     function resolveMap(entries) {
       return Object.fromEntries(Object.entries(entries ?? {}).map(([field, ref]) => {
         const name = ref.slice(4);
-        const value = get(state, bindingKey(companyId, connectorId, name));
+        const value = get(state, effective(state, companyId, connectorId, name, context).id, context.env);
         if (!value) throw appError("academy_mcp_env_missing", `请为当前公司绑定 ${label} 所需的凭据 ${name}。`);
         return [field, value];
       }));
@@ -107,5 +116,5 @@ export function createMcpCredentials(local, keySource, env) {
       return value ? [value] : [];
     }))];
   }
-  return { set, inspect, resolve, managedValues, get canEncrypt() { return getKey()?.length === 32; } };
+  return { set, inspect, resolve, snapshotBindings: read, managedValues, get canEncrypt() { return getKey()?.length === 32; } };
 }

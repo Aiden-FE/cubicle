@@ -1,8 +1,8 @@
 import React, { useEffect, useRef, useState } from "react";
 import { tokenText } from "./scene/tokenReadout.js";
 
-/** @param {string | null} workspaceRoot @param {() => Promise<unknown>} save */
-async function saveWithWorkspaceInitialization(workspaceRoot, save) {
+/** @param {string | null} workspaceRoot @param {object} scope @param {() => Promise<unknown>} save */
+async function saveWithWorkspaceInitialization(workspaceRoot, scope, save) {
   try {
     await save();
     return true;
@@ -10,7 +10,7 @@ async function saveWithWorkspaceInitialization(workspaceRoot, save) {
     const code = /** @type {{ code?: string }} */ (err ?? {}).code;
     if (!workspaceRoot || code !== "workspace_initialization_required") throw err;
   }
-  const result = await window.cubicle.confirmInitializeWorkspace(workspaceRoot);
+  const result = await window.cubicle.confirmInitializeWorkspace(workspaceRoot, scope);
   if (result.error) throw new Error(result.error);
   if (!result.initialized) return false;
   await save();
@@ -24,10 +24,11 @@ async function saveWithWorkspaceInitialization(workspaceRoot, save) {
  *
  * @param {{
  *   snapshot: import("./App.jsx").OfficeSnapshotData | null,
+ *   onSettings: (level:string) => void,
  *   onChanged: () => Promise<void> | void,
  * }} props
  */
-export function Switcher({ snapshot, onChanged }) {
+export function Switcher({ snapshot, onSettings, onChanged }) {
   const [openPanel, setOpenPanel] = useState(/** @type {"company" | "group" | null} */ (null));
   const [companyName, setCompanyName] = useState("");
   const [groupName, setGroupName] = useState("");
@@ -99,7 +100,7 @@ export function Switcher({ snapshot, onChanged }) {
       const workspaceRoot = selectedWorkspace ?? await window.cubicle.pickWorkspaceFolder();
       if (workspaceRoot === null) return false;
       setWorkspaceChange({ groupId, path: workspaceRoot });
-      const saved = await saveWithWorkspaceInitialization(workspaceRoot, () =>
+      const saved = await saveWithWorkspaceInitialization(workspaceRoot, { companyId: activeCompany?.id, groupId }, () =>
         window.cubicle.invoke("projectGroup.setWorkspace", { groupId, workspaceRoot }),
       );
       if (saved) setWorkspaceChange(null);
@@ -150,7 +151,9 @@ export function Switcher({ snapshot, onChanged }) {
 
       {openPanel === "company" ? (
         <div className="switcher-panel" data-testid="company-panel">
-          <div className="switcher-panel-title">公司</div>
+          <div className="switcher-panel-title scoped-heading">公司
+            {activeCompany && <button type="button" className="task-mini-button" data-testid="company-settings" onClick={() => { setOpenPanel(null); onSettings("company"); }}>公司设置</button>}
+          </div>
           <div className="switcher-options">
             {companies.map((company) => {
               const counts = snapshot?.taskCounts?.[String(company.id)];
@@ -212,7 +215,9 @@ export function Switcher({ snapshot, onChanged }) {
 
       {openPanel === "group" ? (
         <div className="switcher-panel switcher-panel-group" data-testid="group-panel">
-          <div className="switcher-panel-title">项目组</div>
+          <div className="switcher-panel-title scoped-heading">项目组
+            {activeGroup && <button type="button" className="task-mini-button" data-testid="group-settings" onClick={() => { setOpenPanel(null); onSettings("group"); }}>项目组设置</button>}
+          </div>
           <div className="switcher-options">
             {groups.length === 0 ? <div className="switcher-empty">这家公司还没有项目组</div> : null}
             {groups.map((group) => (
@@ -272,7 +277,7 @@ export function Switcher({ snapshot, onChanged }) {
               if (!name || busy || !companyId) return;
               void run(async () => {
                 const payload = { companyId, name, ...(draftPath ? { workspaceRoot: draftPath } : {}) };
-                const saved = await saveWithWorkspaceInitialization(draftPath, () =>
+                const saved = await saveWithWorkspaceInitialization(draftPath, { companyId: activeCompany?.id }, () =>
                   window.cubicle.invoke("projectGroup.create", payload),
                 );
                 if (!saved) return false;

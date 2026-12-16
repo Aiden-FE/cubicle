@@ -67,8 +67,8 @@ async function phaseSettings(app, ctx, checks) {
   const tabs = await evalIn(contents, `[...document.querySelectorAll('[role="tab"]')].map((el) => el.textContent)`);
   add(
     checks,
-    "设置四个 tab：外观 / 模型 / Git / 关于",
-    JSON.stringify(tabs) === JSON.stringify(["外观", "模型", "Git", "关于"]),
+    "全局设置的七个分区",
+    JSON.stringify(tabs) === JSON.stringify(["外观", "模型", "网络", "环境变量", "MCP 凭据", "Git", "关于"]),
     JSON.stringify(tabs),
   );
   const statusState = await evalIn(contents, `document.querySelector('[data-testid="settings-status"]')?.dataset.state ?? ''`);
@@ -78,6 +78,27 @@ async function phaseSettings(app, ctx, checks) {
   await click(contents, '[data-testid="toggle-plate"]');
   add(checks, "外观 tab 的名牌开关可切换", true);
 
+  await closeSettings(contents);
+  for (const level of ["company", "group"]) {
+    await click(contents, '[data-testid="' + level + '-switcher"]');
+    await click(contents, '[data-testid="' + level + '-settings"]');
+    await waitFor(async () => await evalIn(contents, "!!document.querySelector('[data-testid=variable-name]')"), { timeoutMs: 3000 });
+    const active = await evalIn(contents, "document.querySelector('.scope-picker [aria-pressed=true]')?.dataset.testid");
+    add(checks, level + " 设置入口", active === "scope-" + level);
+    if (level === "company") {
+      await typeInto(contents, '[data-testid="variable-name"]', "OFFICE_TEST");
+      await typeInto(contents, '[data-testid="variable-value"]', "company-value");
+      await click(contents, '[data-testid="variable-save"]');
+    }
+    const inherited = await waitFor(async () => await evalIn(contents, "document.querySelector('.scope-row')?.innerText.includes('company-value') === true"), { timeoutMs: 3000 });
+    add(checks, level + " 环境变量生效", inherited);
+    if (level === "group") {
+      await evalIn(contents, "new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))");
+      await writeFile(process.env.CUBICLE_E2E_OUT_DIR + "/scope.png", (await contents.capturePage()).toPNG());
+    }
+    await closeSettings(contents);
+  }
+  await openSettings(contents);
   await click(contents, '[data-testid="settings-tab-models"]');
   const emptyShown = await waitFor(
     async () => (await evalIn(contents, `document.querySelector('[data-testid="models-empty"]') !== null`)) === true,
@@ -150,6 +171,16 @@ async function phaseSettings(app, ctx, checks) {
   );
   add(checks, "测试连接：最小推理请求成功", tested);
 
+  await click(contents, '[data-testid="scope-group"]');
+  await waitFor(async () => await evalIn(contents, "document.querySelector('[data-testid=provider-edit]')?.innerText === '覆盖'"), { timeoutMs: 3000 });
+  await click(contents, '[data-testid="provider-edit"]');
+  await typeInto(contents, '[data-testid="provider-form-key"]', "e2e-project-key");
+  await click(contents, '[data-testid="provider-form-save"]');
+  const overridden = await waitFor(async () => await evalIn(contents, "document.querySelector('[data-testid=provider-edit]')?.innerText === '编辑'"), { timeoutMs: 3000 });
+  add(checks, "项目组独立覆盖供应商并保留模型列表", overridden);
+  await click(contents, '[data-testid="model-test"]');
+  await waitFor(async () => await evalIn(contents, "document.querySelector('[data-testid=model-test-result]')?.innerText.includes('连接成功')"), { timeoutMs: 5000 });
+  await click(contents, '[data-testid="scope-global"]');
   await click(contents, '[data-testid="settings-tab-about"]');
   const versionShown = await waitFor(
     async () => (await evalIn(contents, `document.querySelector('[data-testid="about-version"]')?.textContent ?? ''`)).length > 0,
@@ -218,7 +249,6 @@ async function phaseSettings(app, ctx, checks) {
   await setSelect(contents, '[data-testid="employee-edit-reasoning"]', "high");
   await click(contents, '[data-testid="employee-edit-prompt-custom"]');
   await typeInto(contents, '[data-testid="employee-edit-system-prompt"]', "CUBICLE-EMPLOYEE-PROMPT-14");
-  await typeInto(contents, '[data-testid="employee-edit-token-budget"]', "42000");
   await click(contents, '[data-testid="employee-edit-save"]');
   await waitFor(async () => (await evalIn(contents, `document.querySelector('[data-testid="employee-edit-modal"]')`)) === null, { timeoutMs: 3000 });
   const edited = /** @type {any} */ (await evalIn(contents, "window.cubicle.invoke('office.get')"));
@@ -230,7 +260,6 @@ async function phaseSettings(app, ctx, checks) {
     JSON.stringify(editedEmployee?.roleSnapshot?.reasoningEffort),
   );
   add(checks, "花名册「编辑员工」保存自定义系统提示词", editedEmployee?.roleSnapshot?.systemPrompt === "CUBICLE-EMPLOYEE-PROMPT-14");
-  add(checks, "花名册「编辑员工」保存单工单预算", editedEmployee?.roleSnapshot?.cost?.tokenBudgetPerTask === 42000);
   await click(contents, '[data-testid="roster-close"]');
   await waitFor(async () => (await evalIn(contents, `document.querySelector('[data-testid="roster-panel"]')`)) === null, { timeoutMs: 2000 });
 

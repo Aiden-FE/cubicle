@@ -4,7 +4,7 @@ import { connectMcp, mcpConnectionError } from "../../academy/mcp-client.mjs";
 import { listMcpTools } from "../../academy/mcp-connectors.mjs";
 
 /** @typedef {import("../../academy/mcp-grants.mjs").PinnedConnector} PinnedConnector */
-/** @typedef {(ref: PinnedConnector["ref"], companyId: number) => import("../../academy/catalog.mjs").McpServer} ResolveMcp */
+/** @typedef {(ref: PinnedConnector["ref"], companyId: number, context?: {groupId?: number, env?: NodeJS.ProcessEnv, bindings?:Record<string,unknown>}) => import("../../academy/catalog.mjs").McpServer} ResolveMcp */
 
 /** @param {{connectors: PinnedConnector[], companyId: number, cwd: string, resolve?: ResolveMcp,
  *   onDisconnect: (name: string, required: boolean) => void}} input */
