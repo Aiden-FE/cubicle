@@ -1,0 +1,60 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { createRequire } from "node:module";
+import { existsSync } from "node:fs";
+import { mkdir, mkdtemp } from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { hash, readArtifact } from "../src/host/academy/catalog.mjs";
+import { createLocalAcademy } from "../src/host/academy/local-resources.mjs";
+import { printChecks, readJson } from "./e2e-harness.mjs";
+
+const root = fileURLToPath(new URL("../", import.meta.url));
+const outputRoot = path.join(root, "tmp", "e2e-role-resources");
+await mkdir(outputRoot, { recursive: true });
+const outDir = await mkdtemp(path.join(outputRoot, "run-"));
+const dataDir = path.join(outDir, "data");
+const local = createLocalAcademy(dataDir);
+assert.ok(existsSync(path.join(root, "dist/renderer/index.html")), "Run npm run build:renderer first");
+
+/** @param {"skill"|"mcp"|"plugin"} kind @param {number} index @param {string} version */
+function seed(kind, index, version = "1.0.0") {
+  const id = `fixture-${kind}-${String(index).padStart(3, "0")}`;
+  const content = kind === "skill" ? { files: { "SKILL.md": "Role selection fixture" } }
+    : kind === "mcp" ? { server: { transport: "http", url: "http://127.0.0.1:1/mcp" } }
+      : { entry: "index.mjs", pi: "1.8.0", files: { "index.mjs": "export default function () {}" } };
+  const bytes = Buffer.from(JSON.stringify({ schemaVersion: 1, kind, id, version, ...content }));
+  const entry = {
+    id, kind, version, name: id, categories: [index < 13 ? "研发" : "运营"],
+    description: "Role selection fixture", sha256: hash(bytes),
+    url: `https://raw.githubusercontent.com/Aiden-FE/cubicle/main/academy/resources/${kind}/${id}/${version}.json`,
+    ...("pi" in content ? { pi: content.pi } : {}),
+  };
+  local.publish(entry, bytes, readArtifact(bytes, entry));
+}
+for (let index = 1; index <= 100; index++) seed("skill", index);
+seed("skill", 1, "2.0.0");
+for (let index = 1; index <= 15; index++) seed("mcp", index);
+for (let index = 1; index <= 5; index++) seed("plugin", index);
+
+const electron = String(createRequire(import.meta.url)("electron"));
+const env = { ...process.env };
+delete env.ELECTRON_RUN_AS_NODE;
+Object.assign(env, {
+  CUBICLE_DATA_DIR: dataDir,
+  CUBICLE_E2E_OUT_DIR: outDir,
+  CUBICLE_E2E_PHASE: "create",
+  CUBICLE_E2E_RUNNER: "scripts/e2e-role-resources-runner.mjs",
+});
+const code = await new Promise((resolve, reject) => {
+  const child = spawn(electron, ["--no-sandbox", path.join(root, "src/main/index.mjs"), "--cubicle-e2e"], {
+    cwd: root, env, stdio: "inherit", windowsHide: true,
+  });
+  const timer = setTimeout(() => child.kill(), 90_000);
+  child.once("error", (error) => { clearTimeout(timer); reject(error); });
+  child.once("exit", (exitCode) => { clearTimeout(timer); resolve(exitCode); });
+});
+const evidence = path.join(outDir, "role-resources.json");
+console.log(evidence);
+const passed = printChecks("Role resource picker", await readJson(evidence));
+assert.ok(code === 0 && passed, `Electron exited ${code}`);
