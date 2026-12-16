@@ -3,6 +3,8 @@ import { readFile, writeFile } from "node:fs/promises";
 import http from "node:http";
 import path from "node:path";
 import { dialog } from "electron";
+import { createAcademy } from "../src/host/academy/native.mjs";
+import { prepareMcp } from "../src/host/engine/pi/mcp-runtime.mjs";
 import { click, evalIn, setSelect, typeInto, waitFor } from "./e2e-harness.mjs";
 
 /** @param {import('./e2e-13-runner.mjs').E2EContext} ctx */
@@ -106,6 +108,7 @@ export async function runE2E(ctx) {
     add("An imported MCP uses encrypted credentials and reports saved role grants", true);
     add("A referenced MCP cannot be deleted and can be archived and restored", true);
     await open("academy-view-roles");
+    await seedSecondRole(contents);
     await verifyRoleExport(contents, path.join(ctx.outDir, "shared.cubicle-role"));
     add("Electron saves the reviewed role package to the chosen location", true);
   } catch (error) {
@@ -119,6 +122,9 @@ export async function runE2E(ctx) {
 /** @param {import('./e2e-13-runner.mjs').E2EContext} ctx */
 async function verifyRoleImport(ctx) {
   const checks = [];
+  const selection = process.env.CUBICLE_E2E_ROLE_SELECTION;
+  const openAll = selection === "all";
+  assert.ok(openAll || selection === "single");
   const originalDialog = dialog.showOpenDialog;
   dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path.join(ctx.outDir, "shared.cubicle-role")] });
   try {
@@ -133,9 +139,10 @@ async function verifyRoleImport(ctx) {
     assert.ok(await waitFor(() => evalIn(contents, `Boolean(document.querySelector('[data-testid="academy-role-package-import"]:enabled'))`), { timeoutMs: 8000 }));
     await click(contents, '[data-testid="academy-role-package-import"]');
     await click(contents, `${modal} footer .primary`);
-    assert.ok(await waitFor(() => evalIn(contents, `document.querySelector('${modal}')?.textContent.includes('Picker fixture')`), { timeoutMs: 8000 }));
+    assert.ok(await waitFor(() => evalIn(contents, `document.querySelector('${modal}')?.textContent.includes('Author fixture')`), { timeoutMs: 8000 }));
     const before = await evalIn(contents, `window.cubicle.invoke('academy.snapshot')`);
     assert.equal(before.installed.length, 0);
+    if (!openAll) await toggleRole(contents, modal, "Author fixture");
     await click(contents, `${modal} label.academy-check-row:last-child input`);
     await click(contents, `${modal} button[type=submit]`);
     const roleRow = '[data-testid="academy-role-entry"][data-name="picker-fixture"]';
@@ -145,15 +152,31 @@ async function verifyRoleImport(ctx) {
     const role = snapshot.roles.find((/** @type {{key: string}} */ item) => item.key === "picker-fixture");
     assert.equal(role.resources.length, 13);
     assert.deepEqual(role.mcpGrants["electron-fixture"], { tools: ["read_fixture"], required: false });
+    if (openAll) await click(contents, `${roleRow} [data-testid="academy-role-needs-setup"]`);
     assert.ok(await evalIn(contents, `document.querySelector('[data-testid="academy-role-setup"]')?.textContent.includes('凭据')`));
-    checks.push({ name: "An empty second Electron profile imports the role and reports missing local setup", ok: true });
+    const author = snapshot.roles.find((/** @type {{key: string}} */ item) => item.key === "picker-author");
+    assert.equal(snapshot.installed.length, openAll ? 14 : 13);
+    assert.equal(snapshot.roles.length, openAll ? 2 : 1);
+    if (openAll) {
+      assert.deepEqual(author.mcpGrants["electron-fixture"], { tools: ["write_fixture"], required: true });
+      assert.ok(author.resources.some((/** @type {{id: string}} */ ref) => ref.id === "fixture-skill-099"));
+    }
+    const academy = createAcademy({ dataDir: ctx.dataDir });
+    const pin = academy.pinRole({ key: role.key });
+    const assembly = await academy.assemble({ employee: { roleSnapshot: { capabilities: { academy: pin } } } });
+    assert.ok(assembly);
+    const sharedSkill = path.dirname(assembly.skillPaths[0]);
+    assert.equal(await readFile(path.join(sharedSkill, "attachments", "guide.txt"), "utf8"), "Shared Academy fixture\n");
+    checks.push({ name: openAll ? "Both roles import with shared resources and distinct grants" : "Only the selected role and its dependencies import", ok: true });
+    await verifyRepairedConnector(contents, ctx.dataDir, role, openAll);
+    checks.push({ name: "The receiver binds its own credential and calls only the tool assigned to each role", ok: true });
   } catch (error) {
     checks.push({ name: "Role package import", ok: false, detail: error instanceof Error ? error.stack : String(error) });
   } finally {
     dialog.showOpenDialog = originalDialog;
   }
   const ok = checks.every((check) => check.ok);
-  await writeFile(path.join(ctx.outDir, "role-import.json"), JSON.stringify({ ok, checks }, null, 2));
+  await writeFile(path.join(ctx.outDir, `role-import-${selection}.json`), JSON.stringify({ ok, checks }, null, 2));
   return ok ? 0 : 1;
 }
 
@@ -164,8 +187,8 @@ async function verifyRoleExport(contents, file) {
   const modal = '[data-testid="academy-role-export"]';
   try {
     await click(contents, '[data-testid="academy-role-package-export"]');
-    await evalIn(contents, `[...document.querySelectorAll('${modal} label')].find(label => label.textContent.includes('Picker fixture'))
-      ?.querySelector('input').click()`);
+    await toggleRole(contents, modal, "Picker fixture");
+    await toggleRole(contents, modal, "Author fixture");
     await click(contents, `${modal} button[type=submit]`);
     assert.ok(await waitFor(() => evalIn(contents, `document.querySelector('${modal} .academy-mcp-preview')?.textContent.includes('内部地址')`),
       { timeoutMs: 4000 }));
@@ -178,7 +201,7 @@ async function verifyRoleExport(contents, file) {
     assert.ok(await waitFor(() => evalIn(contents, `document.querySelector('[data-testid="academy-echo"]')?.textContent.includes('角色包已导出')`),
       { timeoutMs: 4000 }));
     const bytes = await readFile(file, "utf8");
-    assert.equal(JSON.parse(bytes).roles[0].key, "picker-fixture");
+    assert.deepEqual(JSON.parse(bytes).roles.map((/** @type {{key: string}} */ role) => role.key).sort(), ["picker-author", "picker-fixture"]);
     assert.doesNotMatch(bytes, /electron-credential-fixture/);
   } finally {
     dialog.showSaveDialog = originalDialog;
@@ -187,20 +210,7 @@ async function verifyRoleExport(contents, file) {
 
 /** @param {import("electron").WebContents} contents */
 async function verifyConnectorFlow(contents) {
-  const secrets = new Set();
-  const server = http.createServer(async (request, response) => {
-    if (request.method !== "POST") { response.writeHead(request.method === "GET" ? 405 : 204).end(); return; }
-    let input = "";
-    for await (const chunk of request) input += chunk;
-    const { id, method } = JSON.parse(input);
-    if (id === undefined) { response.writeHead(202).end(); return; }
-    secrets.add(request.headers.authorization);
-    const result = method === "initialize"
-      ? { protocolVersion: "2025-03-26", capabilities: { tools: {} }, serverInfo: { name: "Fixture", version: "1" } }
-      : { tools: [{ name: "read_fixture", inputSchema: { type: "object" } }] };
-    response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ jsonrpc: "2.0", id, result }));
-  });
-  await new Promise((resolve) => server.listen(0, "127.0.0.1", () => resolve(undefined)));
+  const { server, secrets } = await startMcpFixture(["read_fixture"]);
   /** @param {string} text @param {string} selector */
   const pressText = (text, selector) => evalIn(contents, `[...document.querySelectorAll(${JSON.stringify(selector)})]
     .find(el => el.textContent.trim() === ${JSON.stringify(text)})?.click() ?? null`);
@@ -255,6 +265,113 @@ async function verifyConnectorFlow(contents) {
     await pressText("应用变更", `${management} button`);
     assert.ok(await waitFor(() => evalIn(contents, `[...document.querySelectorAll('.academy-mcp > ul > li')].some(row =>
       row.textContent.includes('electron-fixture') && !row.textContent.includes('已归档'))`), { timeoutMs: 4000 }));
+  } finally {
+    server.closeAllConnections();
+    server.close();
+  }
+}
+
+/** @param {import("electron").WebContents} contents @param {string} modal @param {string} name */
+function toggleRole(contents, modal, name) {
+  return evalIn(contents, `[...document.querySelectorAll(${JSON.stringify(`${modal} label.academy-check-row`)})]
+    .find(label => label.textContent.includes(${JSON.stringify(name)}))?.querySelector('input').click()`);
+}
+
+/** @param {import("electron").WebContents} contents @param {string} method @param {unknown} [payload] */
+function invoke(contents, method, payload = {}) {
+  return evalIn(contents, `window.cubicle.invoke(${JSON.stringify(method)}, ${JSON.stringify(payload)})`);
+}
+
+/** @param {import("electron").WebContents} contents */
+async function seedSecondRole(contents) {
+  const { roles, installed } = await invoke(contents, "academy.snapshot");
+  const first = /** @type {{resources: import("../src/host/academy/catalog.mjs").ResourceRef[]}} */ (
+    roles.find((/** @type {{key: string}} */ role) => role.key === "picker-fixture")
+  );
+  const sharedSkill = first.resources.find(({ id }) => id === "fixture-skill-001");
+  const sharedMcp = first.resources.find(({ id }) => id === "electron-fixture");
+  const unique = installed.find((/** @type {{id: string}} */ entry) => entry.id === "fixture-skill-099");
+  assert.ok(sharedSkill && sharedMcp && unique);
+  await invoke(contents, "academy.role.save", {
+    key: "picker-author", name: "Author fixture", resources: [sharedSkill, sharedMcp, unique],
+    mcpGrants: { "electron-fixture": { tools: ["write_fixture"], required: true } },
+  });
+  // The Academy snapshot refreshes when the panel opens.
+  await click(contents, '[data-testid="academy-close"]');
+  await click(contents, '[data-testid="rail-academy"]');
+  await click(contents, '[data-testid="academy-view-roles"]');
+  assert.ok(await waitFor(() => evalIn(contents, `Boolean(document.querySelector('[data-testid="academy-role-entry"][data-name="picker-author"]'))`), { timeoutMs: 8000 }));
+}
+
+/** @param {string[]} tools */
+async function startMcpFixture(tools) {
+  const secrets = new Set();
+  const server = http.createServer(async (request, response) => {
+    if (request.method !== "POST") { response.writeHead(request.method === "GET" ? 405 : 204).end(); return; }
+    let input = "";
+    for await (const chunk of request) input += chunk;
+    const { id, method, params } = JSON.parse(input);
+    if (id === undefined) { response.writeHead(202).end(); return; }
+    secrets.add(request.headers.authorization);
+    const result = method === "initialize"
+      ? { protocolVersion: "2025-03-26", capabilities: { tools: {} }, serverInfo: { name: "Fixture", version: "1" } }
+      : method === "tools/call"
+        ? { content: [{ type: "text", text: `Receiver executed ${params.name}` }] }
+        : { tools: tools.map((name) => ({ name, inputSchema: { type: "object" } })) };
+    response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ jsonrpc: "2.0", id, result }));
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", () => resolve(undefined)));
+  return { server, secrets };
+}
+
+/**
+ * @param {import("electron").WebContents} contents
+ * @param {string} dataDir
+ * @param {{resources: import("../src/host/academy/catalog.mjs").ResourceRef[]}} role
+ * @param {boolean} openAll
+ */
+async function verifyRepairedConnector(contents, dataDir, role, openAll) {
+  const { server, secrets } = await startMcpFixture(["read_fixture", "write_fixture"]);
+  try {
+    const ref = role.resources.find(({ id }) => id === "electron-fixture");
+    assert.ok(ref);
+    const { activeCompanyId: companyId } = await invoke(contents, "office.get");
+    const before = await invoke(contents, "academy.mcp.inspect", { ref, companyId });
+    assert.equal(before.bindings.length, 1);
+    assert.equal(before.bindings[0].ready, false);
+    const address = server.address();
+    assert.ok(address && typeof address !== "string");
+    const saved = await invoke(contents, "academy.mcp.save", {
+      id: ref.id, companyId, base: ref, confirmed: true,
+      server: { ...before.server, url: `http://127.0.0.1:${address.port}/mcp` },
+    });
+    const replacement = saved.entries[0];
+    await invoke(contents, "academy.mcp.bind", {
+      ref: replacement, companyId, name: before.bindings[0].name,
+      mode: "env", value: "CUBICLE_E2E_MCP_ACCESS",
+    });
+    await invoke(contents, "academy.resource.change", {
+      ref, action: "upgrade", replacement, confirmed: true,
+      roleKeys: openAll ? ["picker-fixture", "picker-author"] : ["picker-fixture"],
+    });
+    const reopened = createAcademy({ dataDir });
+    for (const [key, allowed] of [["picker-fixture", "read_fixture"], ...(openAll ? [["picker-author", "write_fixture"]] : [])]) {
+      const pin = reopened.pinRole({ key });
+      const assembly = await reopened.assemble({ employee: { roleSnapshot: { capabilities: { academy: pin } } } });
+      assert.equal(assembly?.mcpConnectors?.[0].ref.version, replacement.version);
+      const active = await prepareMcp({
+        connectors: assembly?.mcpConnectors ?? [], companyId, cwd: process.cwd(),
+        resolve: reopened.connectors.resolve, onDisconnect() {},
+      });
+      try {
+        assert.equal(active.tools.length, 1);
+        assert.ok(active.tools[0].name.endsWith(`__${allowed}`));
+        const result = await active.tools[0].execute("fixture", {}, undefined, undefined, /** @type {any} */ (null));
+        assert.deepEqual(result.content, [{ type: "text", text: `Receiver executed ${allowed}` }]);
+      } finally { await active.close(); }
+    }
+    assert.deepEqual([...secrets], ["receiving-device-mcp-fixture"]);
+    assert.deepEqual(reopened.rolePackages.readiness("picker-fixture", companyId), []);
   } finally {
     server.closeAllConnections();
     server.close();

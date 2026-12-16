@@ -40,6 +40,13 @@ jobs:
       - run: npm ci
       - run: npm run check
       - run: npm run build:renderer
+      - name: Export the Academy role package on Windows
+        run: node scripts/e2e-role-resources.mjs --export tmp/windows-role-package/shared.cubicle-role
+      - uses: actions/upload-artifact@v4
+        with:
+          name: academy-role-package-windows
+          path: tmp/windows-role-package/shared.cubicle-role
+          if-no-files-found: error
 
   build-windows:
     needs: verify
@@ -81,6 +88,12 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build:renderer
+      - uses: actions/download-artifact@v4
+        with:
+          name: academy-role-package-windows
+          path: tmp/windows-role-package
+      - name: Import the Windows Academy role package on macOS Intel
+        run: node scripts/e2e-role-resources.mjs --receive tmp/windows-role-package/shared.cubicle-role
       - name: Package unsigned Cubicle.app
         env:
           CUBICLE_MAC_UPDATE_PUBLIC_KEY: ${{ vars.CUBICLE_MAC_UPDATE_PUBLIC_KEY }}
@@ -131,7 +144,14 @@ jobs:
           merge-multiple: true
       - name: release notes（自上个 tag 以来的提交）
         id: notes
+        env:
+          RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag }}
         run: |
+          NOTES="docs/releases/$RELEASE_TAG.md"
+          if [ -f "$NOTES" ]; then
+            cp "$NOTES" RELEASE_NOTES.md
+            exit 0
+          fi
           PREV=$(git describe --tags --abbrev=0 HEAD^ 2>/dev/null || echo "")
           {
             echo "## 本版功能"
