@@ -1,0 +1,133 @@
+name: Publish Cubicle release
+description: Download verified artifacts, optionally sign the macOS ZIP, publish the GitHub Release, and verify all uploaded assets.
+
+inputs:
+  tag:
+    description: Release tag (vX.Y.Z)
+    required: true
+  token:
+    description: GitHub token with actions read and contents write access
+    required: true
+  repository:
+    description: owner/repository
+    required: true
+  preflight_run_id:
+    description: Successful PR preflight run to download artifacts from; empty downloads this run's artifacts
+    required: false
+    default: ''
+  sign_macos:
+    description: Whether the downloaded macOS ZIP still needs its update signature
+    required: false
+    default: 'false'
+  mac_private_key:
+    description: CUBICLE_MAC_UPDATE_PRIVATE_KEY when sign-macos is true
+    required: false
+    default: ''
+  mac_public_key:
+    description: CUBICLE_MAC_UPDATE_PUBLIC_KEY used for signing verification and published-asset verification
+    required: false
+    default: ''
+
+runs:
+  using: composite
+  steps:
+    - name: Download artifacts from verified preflight
+      if: inputs.preflight_run_id != ''
+      uses: actions/download-artifact@v4
+      with:
+        pattern: cubicle-*
+        path: .
+        merge-multiple: true
+        github-token: ${{ inputs.token }}
+        repository: ${{ inputs.repository }}
+        run-id: ${{ inputs.preflight_run_id }}
+
+    - name: Download artifacts from this rebuild
+      if: inputs.preflight_run_id == ''
+      uses: actions/download-artifact@v4
+      with:
+        pattern: cubicle-*
+        path: .
+        merge-multiple: true
+
+    - name: Sign macOS update ZIP
+      if: inputs.sign_macos == 'true'
+      shell: bash
+      env:
+        RELEASE_TAG: ${{ inputs.tag }}
+        CUBICLE_MAC_UPDATE_PRIVATE_KEY: ${{ inputs.mac_private_key }}
+        CUBICLE_MAC_UPDATE_PUBLIC_KEY: ${{ inputs.mac_public_key }}
+      run: |
+        set -euo pipefail
+        if [ -z "$CUBICLE_MAC_UPDATE_PRIVATE_KEY" ] || [ -z "$CUBICLE_MAC_UPDATE_PUBLIC_KEY" ]; then
+          echo 'Configure CUBICLE_MAC_UPDATE_PRIVATE_KEY and CUBICLE_MAC_UPDATE_PUBLIC_KEY before publishing.' >&2
+          exit 1
+        fi
+        VERSION="${RELEASE_TAG#v}"
+        KEY_ENTRY="$(unzip -Z1 Cubicle-mac-x64.zip | grep -i '^cubicle\.app/contents/resources/mac-update-public\.pem$' | sed '/^$/d' || true)"
+        COUNT="$(printf '%s\n' "$KEY_ENTRY" | grep -c . || true)"
+        if [ "$COUNT" -ne 1 ]; then
+          echo "Expected one embedded macOS update public key, found $COUNT." >&2
+          exit 1
+        fi
+        unzip -p Cubicle-mac-x64.zip "$KEY_ENTRY" > mac-update-public.pem
+        printf '%s' "$CUBICLE_MAC_UPDATE_PUBLIC_KEY" > expected-mac-update-public.pem
+        node -e "const c=require('node:crypto'),fs=require('node:fs');const der=p=>c.createPublicKey(fs.readFileSync(p)).export({type:'spki',format:'der'});if(!der('mac-update-public.pem').equals(der('expected-mac-update-public.pem')))throw new Error('CUBICLE_MAC_UPDATE_PUBLIC_KEY does not match the key embedded in the preflight ZIP.');"
+        node scripts/sign-mac-update.mjs "$VERSION" Cubicle-mac-x64.zip mac-update-public.pem
+        rm -f mac-update-public.pem expected-mac-update-public.pem
+
+    - name: Prepare release notes
+      shell: bash
+      env:
+        RELEASE_TAG: ${{ inputs.tag }}
+      run: |
+        NOTES="docs/releases/$RELEASE_TAG.md"
+        if [ -f "$NOTES" ]; then
+          cp "$NOTES" RELEASE_NOTES.md
+          exit 0
+        fi
+        PREV=$(git describe --tags --abbrev=0 HEAD^ 2>/dev/null || echo "")
+        {
+          echo "## 本版功能"
+          echo ""
+          echo "- 更新办公室 3D 场景和员工形象，保留工位交互。"
+          echo "- 招聘时可新建并使用自定义角色，配置提示词、技能和 MCP，按需开启或关闭 Pi 工具。"
+          echo "- 「设置 → 关于」可检查和下载更新，由用户确认重启安装。更新失败可打开 GitHub Release 手动下载。"
+          echo ""
+          echo "## 安装与验收"
+          echo ""
+          echo "- Windows x64：运行 \`Cubicle-Setup-*-x64.exe\`。旧便携版请先退出，然后安装此版本。"
+          echo "- macOS Intel：解压 \`Cubicle-mac-x64.zip\`，将 Cubicle.app 放入应用程序文件夹。若启动被拦截，到系统设置的「隐私与安全性」选择「仍要打开」。要求 macOS Ventura 或更新版本。"
+          echo "- 首次升级到支持应用内更新的版本，请手动下载安装。"
+          echo ""
+          if [ -n "$PREV" ]; then
+            echo "## 自 $PREV 以来的变更"
+            git log --pretty='- %s' "$PREV..HEAD"
+          else
+            echo "## 首个发布"
+            git log --pretty='- %s' -40 HEAD
+          fi
+        } > RELEASE_NOTES.md
+        cat RELEASE_NOTES.md
+
+    - name: Create or update GitHub Release
+      uses: softprops/action-gh-release@v2
+      with:
+        token: ${{ inputs.token }}
+        tag_name: ${{ inputs.tag }}
+        body_path: RELEASE_NOTES.md
+        fail_on_unmatched_files: true
+        files: |
+          Cubicle-Setup-*-x64.exe
+          Cubicle-Setup-*-x64.exe.blockmap
+          latest.yml
+          Cubicle-mac-x64.zip
+          Cubicle-mac-x64.zip.sig
+
+    - name: Verify published update files
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        RELEASE_TAG: ${{ inputs.tag }}
+        CUBICLE_MAC_UPDATE_PUBLIC_KEY: ${{ inputs.mac_public_key }}
+      run: node scripts/verify-release-assets.mjs "$RELEASE_TAG"

@@ -1,28 +1,38 @@
-# Release：一次 tag 触发「版本 lockstep → 全量校验 → 双平台打包 → GitHub Release」。
+# Release：PR 预检并行执行 verify + 双平台打包；tag 只校验并复用同树 SHA 的已验证产物。
 #
 # 触发：
-#   - push tag v*（主入口）：tag 必须与 package.json 的 version lockstep 一致；
-#   - workflow_dispatch（重跑）：从输入的 tag 构建。留空仅构建和验收。
-# Windows 发布 NSIS 安装包。macOS 发布无签名应用，更新 ZIP 使用独立签名。
+#   - pull_request：verify、Windows 打包、macOS 打包并行执行，不发布；
+#   - push tag v*：确认 tag 合并树与 PR 预检一致，下载预检产物、签名 macOS ZIP 并发布；
+#   - workflow_dispatch：tag 留空跑预检；填 tag 走预检复用；rebuild=true 强制从 tag 重打包。
 name: Release
 
 on:
-  push:
-    tags: ['v*']
   pull_request:
     branches: [main]
+  push:
+    tags: ['v*']
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag（例如 v0.1.1）。留空仅构建和验收。'
+        description: '已有发布 tag（例如 v0.4.2）；留空只跑预检'
         required: false
-      live_catalog:
-        description: '从 GitHub Raw 下载学院资源'
+        type: string
+      rebuild:
+        description: '忽略 PR 预检产物，从指定 tag 重新打包'
+        required: false
         type: boolean
         default: false
 
+concurrency:
+  group: release-${{ github.event_name == 'pull_request' && github.event.pull_request.number || inputs.tag || github.ref_name }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
 jobs:
   verify:
+    if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && (inputs.tag == '' || inputs.rebuild == true))
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -32,24 +42,31 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - name: version lockstep（tag v* == package.json version）
-        if: github.ref_type == 'tag' || inputs.tag != '' && github.event_name == 'workflow_dispatch'
+      - name: version lockstep（tag == package.json）
+        if: github.event_name == 'workflow_dispatch' && inputs.tag != ''
         env:
-          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+          RELEASE_TAG: ${{ inputs.tag }}
         run: node -e "const v=require('./package.json').version;const t=process.env.RELEASE_TAG;if(t!=='v'+v){console.error('tag '+t+' != v'+v);process.exit(1)}"
       - run: npm ci
       - run: npm run check
       - run: npm run build:renderer
-      - name: Export the Academy role package on Windows
-        run: node scripts/e2e-role-resources.mjs --export tmp/windows-role-package/shared.cubicle-role
+      - name: Record verified tree
+        id: tree
+        shell: pwsh
+        run: |
+          $tree = (git rev-parse 'HEAD^{tree}').Trim()
+          New-Item -ItemType Directory -Force tmp/preflight | Out-Null
+          Set-Content -LiteralPath "tmp/preflight/$tree.txt" -Value $tree -Encoding ascii
+          "tree_sha=$tree" >> $env:GITHUB_OUTPUT
       - uses: actions/upload-artifact@v4
         with:
-          name: academy-role-package-windows
-          path: tmp/windows-role-package/shared.cubicle-role
+          name: preflight-${{ steps.tree.outputs.tree_sha }}
+          path: tmp/preflight/*.txt
+          retention-days: 14
           if-no-files-found: error
 
   build-windows:
-    needs: verify
+    if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && (inputs.tag == '' || inputs.rebuild == true))
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -63,10 +80,11 @@ jobs:
       - run: npm run build:renderer
       - run: npx electron-builder --win nsis --x64 --publish never
       - run: node scripts/vendor-git.mjs --verify dist/package/win-unpacked/resources
-      - run: npm run e2e:embedded -- --packaged ${{ (github.ref_type == 'tag' || inputs.live_catalog) && '--live-catalog' || '' }}
+      - run: npm run e2e:embedded -- --packaged
       - uses: actions/upload-artifact@v4
         with:
           name: cubicle-win-x64
+          retention-days: 14
           if-no-files-found: error
           path: |
             dist/package/Cubicle-Setup-*-x64.exe
@@ -74,7 +92,7 @@ jobs:
             dist/package/latest.yml
 
   build-macos:
-    needs: verify
+    if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && (inputs.tag == '' || inputs.rebuild == true))
     runs-on: macos-15-intel
     env:
       CSC_IDENTITY_AUTO_DISCOVERY: "false"
@@ -88,16 +106,10 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build:renderer
-      - uses: actions/download-artifact@v4
-        with:
-          name: academy-role-package-windows
-          path: tmp/windows-role-package
-      - name: Import the Windows Academy role package on macOS Intel
-        run: node scripts/e2e-role-resources.mjs --receive tmp/windows-role-package/shared.cubicle-role
       - name: Package unsigned Cubicle.app
         env:
           CUBICLE_MAC_UPDATE_PUBLIC_KEY: ${{ vars.CUBICLE_MAC_UPDATE_PUBLIC_KEY }}
-          RELEASING: ${{ github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && inputs.tag != '') }}
+          RELEASING: ${{ github.event_name == 'workflow_dispatch' && inputs.tag != '' && inputs.rebuild == true }}
         run: |
           if [[ "$RELEASING" == true && -z "$CUBICLE_MAC_UPDATE_PUBLIC_KEY" ]]; then
             echo 'Configure the CUBICLE_MAC_UPDATE_PUBLIC_KEY repository variable.' >&2
@@ -105,7 +117,7 @@ jobs:
           fi
           npx electron-builder --mac --x64 --dir --publish never
       - run: node scripts/vendor-git.mjs --verify dist/package/mac/Cubicle.app/Contents/Resources
-      - run: npm run e2e:embedded -- --packaged ${{ (github.ref_type == 'tag' || inputs.live_catalog) && '--live-catalog' || '' }}
+      - run: npm run e2e:embedded -- --packaged
       - name: Verify the packaged macOS upgrade
         run: node scripts/e2e-update-mac.mjs
       - name: zip mac/Cubicle.app
@@ -113,7 +125,7 @@ jobs:
           cd dist/package/mac
           ditto -c -k --keepParent Cubicle.app ../../../Cubicle-mac-x64.zip
       - name: Sign the macOS update ZIP
-        if: github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && inputs.tag != '')
+        if: github.event_name == 'workflow_dispatch' && inputs.tag != '' && inputs.rebuild == true
         env:
           CUBICLE_MAC_UPDATE_PRIVATE_KEY: ${{ secrets.CUBICLE_MAC_UPDATE_PRIVATE_KEY }}
         run: |
@@ -122,73 +134,79 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: cubicle-mac-x64
+          retention-days: 14
           if-no-files-found: error
           path: |
             Cubicle-mac-x64.zip
             Cubicle-mac-x64.zip.sig
 
-  release:
-    if: github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && inputs.tag != '')
-    needs: [build-windows, build-macos]
+  prepare-release:
+    if: github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && inputs.tag != '' && inputs.rebuild != true)
     runs-on: ubuntu-latest
     permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+    outputs:
+      run_id: ${{ steps.preflight.outputs.run_id }}
+      tree_sha: ${{ steps.preflight.outputs.tree_sha }}
+      pr_number: ${{ steps.preflight.outputs.pr_number }}
+    env:
+      RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: version lockstep（tag == package.json）
+        run: node -e "const v=require('./package.json').version;const t=process.env.RELEASE_TAG;if(t!=='v'+v){console.error('tag '+t+' != v'+v);process.exit(1)}"
+      - name: Resolve verified PR preflight
+        id: preflight
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/resolve-release-preflight.mjs "$RELEASE_TAG" >> "$GITHUB_OUTPUT"
+
+  promote-release:
+    if: github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && inputs.tag != '' && inputs.rebuild != true)
+    needs: prepare-release
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
       contents: write
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0
           ref: ${{ inputs.tag || github.ref }}
-      - uses: actions/download-artifact@v4
+          fetch-depth: 0
+      - uses: ./.github/actions/publish-release
         with:
-          pattern: 'cubicle-*'
-          merge-multiple: true
-      - name: release notes（自上个 tag 以来的提交）
-        id: notes
-        env:
-          RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag }}
-        run: |
-          NOTES="docs/releases/$RELEASE_TAG.md"
-          if [ -f "$NOTES" ]; then
-            cp "$NOTES" RELEASE_NOTES.md
-            exit 0
-          fi
-          PREV=$(git describe --tags --abbrev=0 HEAD^ 2>/dev/null || echo "")
-          {
-            echo "## 本版功能"
-            echo ""
-            echo "- 更新办公室 3D 场景和员工形象，保留工位交互。"
-            echo "- 招聘时可新建并使用自定义角色，配置提示词、技能和 MCP，按需开启或关闭 Pi 工具。"
-            echo "- 「设置 → 关于」可检查和下载更新，由用户确认重启安装。更新失败可打开 GitHub Release 手动下载。"
-            echo ""
-            echo "## 安装与验收"
-            echo ""
-            echo "- Windows x64：运行 \`Cubicle-Setup-*-x64.exe\`。旧便携版请先退出，然后安装此版本。"
-            echo "- macOS Intel：解压 \`Cubicle-mac-x64.zip\`，将 Cubicle.app 放入应用程序文件夹。若启动被拦截，到系统设置的「隐私与安全性」选择「仍要打开」。要求 macOS Ventura 或更新版本。"
-            echo "- 首次升级到支持应用内更新的版本，请手动下载安装。"
-            echo ""
-            if [ -n "$PREV" ]; then
-              echo "## 自 $PREV 以来的变更"
-              git log --pretty='- %s' "$PREV..HEAD"
-            else
-              echo "## 首个发布"
-              git log --pretty='- %s' -40 HEAD
-            fi
-          } > RELEASE_NOTES.md
-          cat RELEASE_NOTES.md
-      - uses: softprops/action-gh-release@v2
+          tag: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag }}
+          preflight_run_id: ${{ needs.prepare-release.outputs.run_id }}
+          sign_macos: 'true'
+          mac_private_key: ${{ secrets.CUBICLE_MAC_UPDATE_PRIVATE_KEY }}
+          mac_public_key: ${{ vars.CUBICLE_MAC_UPDATE_PUBLIC_KEY }}
+          token: ${{ github.token }}
+          repository: ${{ github.repository }}
+
+  rebuild-release:
+    if: github.event_name == 'workflow_dispatch' && inputs.tag != '' && inputs.rebuild == true
+    needs: [verify, build-windows, build-macos]
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
         with:
-          tag_name: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag }}
-          body_path: RELEASE_NOTES.md
-          fail_on_unmatched_files: true
-          files: |
-            Cubicle-Setup-*-x64.exe
-            Cubicle-Setup-*-x64.exe.blockmap
-            latest.yml
-            Cubicle-mac-x64.zip
-            Cubicle-mac-x64.zip.sig
-      - name: Verify published update files
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag }}
-          CUBICLE_MAC_UPDATE_PUBLIC_KEY: ${{ vars.CUBICLE_MAC_UPDATE_PUBLIC_KEY }}
-        run: node scripts/verify-release-assets.mjs "$RELEASE_TAG"
+          ref: ${{ inputs.tag }}
+          fetch-depth: 0
+      - uses: ./.github/actions/publish-release
+        with:
+          tag: ${{ inputs.tag }}
+          preflight_run_id: ''
+          sign_macos: 'false'
+          mac_public_key: ${{ vars.CUBICLE_MAC_UPDATE_PUBLIC_KEY }}
+          token: ${{ github.token }}
+          repository: ${{ github.repository }}
