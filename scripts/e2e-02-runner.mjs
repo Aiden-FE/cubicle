@@ -80,6 +80,26 @@ async function bootAndShowOffice(ctx) {
   );
   add("办公室画面显示 8 个工位（来自数据库）", desksShown, `${Date.now() - ctx.bootStartMs}ms after boot`);
 
+  const brand = /** @type {{ rail: boolean, onboarding: boolean, width: number, height: number, accents: number }} */ (
+    await evalIn(win.webContents, `(() => {
+      const logo = document.querySelector('[data-testid="rail-brand"] .rail-brand-logo[aria-label="Cubicle"]');
+      const rect = logo?.getBoundingClientRect();
+      const onboarding = document.querySelector('[data-testid="onboarding-modal"]');
+      return {
+        rail: Boolean(logo),
+        onboarding: !onboarding || Boolean(onboarding.querySelector('.onboarding-brand-logo')),
+        width: Math.round(rect?.width ?? 0),
+        height: Math.round(rect?.height ?? 0),
+        accents: logo?.querySelectorAll('.brand-logo__accent').length ?? 0,
+      };
+    })()`)
+  );
+  add(
+    "方案 01 落地：左轨与首次设置显示 Cubicle 新标识",
+    brand.rail && brand.onboarding && brand.width >= 90 && brand.width <= 105 && brand.height >= 20 && brand.accents === 2,
+    JSON.stringify(brand),
+  );
+
   const onlineBadge = await waitFor(async () => (await evalIn(win.webContents, BADGE_ONLINE_JS)) === "true", {
     timeoutMs: 4000,
   });

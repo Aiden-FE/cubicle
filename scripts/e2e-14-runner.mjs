@@ -188,6 +188,24 @@ async function phaseSettings(app, ctx, checks) {
   );
   const version = String(await evalIn(contents, `document.querySelector('[data-testid="about-version"]')?.textContent ?? ''`));
   add(checks, "关于 tab 显示版本号", versionShown, version);
+  const aboutBrand = /** @type {{ visible: boolean, width: number, height: number, accents: number }} */ (
+    await evalIn(contents, `(() => {
+      const logo = document.querySelector('[data-testid="about-panel"] .about-brand-logo');
+      const rect = logo?.getBoundingClientRect();
+      return {
+        visible: Boolean(logo),
+        width: Math.round(rect?.width ?? 0),
+        height: Math.round(rect?.height ?? 0),
+        accents: logo?.querySelectorAll('.brand-logo__accent').length ?? 0,
+      };
+    })()`)
+  );
+  add(
+    checks,
+    "关于 tab 显示 Cubicle 新标识",
+    aboutBrand.visible && aboutBrand.width >= 200 && aboutBrand.height >= 45 && aboutBrand.accents === 2,
+    JSON.stringify(aboutBrand),
+  );
   await closeSettings(contents);
 
   // Step three selects the model and reasoning level.

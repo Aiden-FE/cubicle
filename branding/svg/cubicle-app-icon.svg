@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none" role="img" aria-labelledby="title desc">
+  <title id="title">Cubicle app icon</title>
+  <desc id="desc">A deep-ink rounded tile holding the warm-paper Open Bay mark and its signal-orange work screen.</desc>
+  <rect x="24" y="24" width="464" height="464" rx="112" fill="#28231F"/>
+  <rect x="25" y="25" width="462" height="462" rx="111" stroke="#4A3D31" stroke-opacity="0.55" stroke-width="2"/>
+  <g transform="translate(256 256) scale(3.55) translate(-48 -48)">
+    <path d="M74 18H42C31 18 22 26 22 39V57C22 70 31 78 42 78H74" stroke="#F7F0E3" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect x="42" y="38" width="20" height="20" rx="4.5" fill="#DE643A"/>
+  </g>
+</svg>

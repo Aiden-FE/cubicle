@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" fill="none" role="img" aria-labelledby="title desc">
+  <title id="title">Cubicle Portal mark</title>
+  <desc id="desc">A rounded office doorway in deep forest green with a persimmon square standing inside it.</desc>
+  <path d="M21 80V43C21 27.61 32.61 16 48 16C63.39 16 75 27.61 75 43V80" stroke="#21473C" stroke-width="14" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="38" y="44" width="20" height="20" rx="4.5" fill="#E66B43"/>
+</svg>

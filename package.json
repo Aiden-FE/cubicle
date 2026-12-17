@@ -1,7 +1,7 @@
 {
   "name": "cubicle",
   "private": true,
-  "version": "0.4.0",
+  "version": "0.4.1",
   "type": "module",
   "description": "一间看得见的办公室：AI 数字员工在工位上干活，你招聘、派活、验收。",
   "engines": {
@@ -13,6 +13,7 @@
     "test": "node --test --experimental-test-isolation=none test/*.test.mjs",
     "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.renderer.json",
     "check": "npm run typecheck && npm test",
+    "brand:assets": "node scripts/generate-brand-assets.mjs",
     "build:renderer": "vite build",
     "start": "node scripts/start.mjs",
     "package": "electron-builder --win --dir",
@@ -44,6 +45,7 @@
     "yaml": "2.9.0"
   },
   "devDependencies": {
+    "@resvg/resvg-js": "^2.6.2",
     "@types/node": "22.19.1",
     "@types/react": "^18.3.31",
     "@types/react-dom": "^18.3.7",

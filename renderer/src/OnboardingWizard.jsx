@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import { CubicleLogo } from "./BrandLogo.jsx";
 import { useDialog } from "./useDialog.js";
 
 const STEPS = ["欢迎", "公司信息", "项目组"];
@@ -69,7 +70,10 @@ export function OnboardingWizard({ snapshot, onComplete, onSkip }) {
       <div className="onboarding-dialog" data-testid="onboarding-modal" ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="onboarding-title" tabIndex={-1}>
         <header className="onboarding-header">
           <div>
-            <p className="onboarding-kicker">Cubicle · 首次设置</p>
+            <div className="onboarding-brand-row">
+              <CubicleLogo className="onboarding-brand-logo" />
+              <span className="onboarding-kicker">首次设置</span>
+            </div>
             <h1 id="onboarding-title">把办公室准备好</h1>
             <p>先建立公司和项目组，接着就能招聘员工、绑定工作区并派出第一张工单。</p>
           </div>

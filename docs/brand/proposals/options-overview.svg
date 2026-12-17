@@ -1,0 +1,277 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1760" fill="none">
+  <title>Cubicle logo directions: four options</title>
+  <desc>A comparison board showing four complete Cubicle logo directions with primary lockups, app icons, small-size tests, palettes, and design notes.</desc>
+  <defs>
+    <style>
+      .sans { font-family: "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI", sans-serif; }
+      .title { font-weight: 700; fill: #28231F; }
+      .body { font-weight: 400; fill: #6F6559; }
+      .eyebrow { font-weight: 700; letter-spacing: 2.2px; }
+      .num { font-family: "Segoe UI", sans-serif; font-size: 15px; font-weight: 700; letter-spacing: 1.6px; }
+    </style>
+    <g id="wordmark">
+      <path d="M34.77 55.79L34.77 64.07Q29.72 66.98 22.83 66.98Q13.48 66.98 7.74 61.14Q2 55.29 2 45.98Q2 35.61 8.17 29.31Q14.34 23.02 24.68 23.02Q30.42 23.02 34.81 25.03L34.81 33.88Q30.42 30.60 25.46 30.60Q19.43 30.60 15.57 34.68Q11.72 38.77 11.72 45.37Q11.72 51.89 15.35 55.66Q18.98 59.44 25.09 59.44Q30.22 59.44 34.77 55.79Z"/>
+      <path d="M80.03 24L80.03 66L70.51 66L70.51 59.36L70.35 59.36Q66.21 66.98 57.47 66.98Q42.58 66.98 42.58 49.10L42.58 24L52.10 24L52.10 48.12Q52.10 59.44 60.83 59.44Q65.06 59.44 67.79 56.32Q70.51 53.20 70.51 48.16L70.51 24Z"/>
+      <path d="M101.29 59.93L101.13 59.93L101.13 66L91.62 66L91.62 3.82L101.13 3.82L101.13 31.38L101.29 31.38Q106.18 23.02 115.57 23.02Q123.53 23.02 128.02 28.66Q132.51 34.29 132.51 43.77Q132.51 54.31 127.46 60.65Q122.42 66.98 113.68 66.98Q105.48 66.98 101.29 59.93ZM101.05 43.24L101.05 48.45Q101.05 53.04 103.98 56.24Q106.91 59.44 111.43 59.44Q116.72 59.44 119.73 55.32Q122.75 51.19 122.75 43.81Q122.75 37.62 119.94 34.11Q117.13 30.60 112.33 30.60Q107.24 30.60 104.15 34.21Q101.05 37.82 101.05 43.24Z"/>
+      <path d="M150.95 24L150.95 66L141.43 66L141.43 24Z"/>
+      <path d="M192.64 55.79L192.64 64.07Q187.59 66.98 180.70 66.98Q171.35 66.98 165.61 61.14Q159.86 55.29 159.86 45.98Q159.86 35.61 166.04 29.31Q172.21 23.02 182.55 23.02Q188.29 23.02 192.68 25.03L192.68 33.88Q188.29 30.60 183.33 30.60Q177.30 30.60 173.44 34.68Q169.59 38.77 169.59 45.37Q169.59 51.89 173.22 55.66Q176.85 59.44 182.96 59.44Q188.08 59.44 192.64 55.79Z"/>
+      <path d="M210.83 3.82L210.83 66L201.27 66L201.27 3.82Z"/>
+      <path d="M257.97 43.93L257.97 47.58L229.34 47.58Q229.51 53.41 232.93 56.57Q236.36 59.72 242.35 59.72Q249.07 59.72 254.69 55.71L254.69 63.38Q248.95 66.98 239.52 66.98Q230.25 66.98 224.98 61.26Q219.71 55.54 219.71 45.16Q219.71 35.36 225.51 29.19Q231.31 23.02 239.93 23.02Q248.54 23.02 253.26 28.55Q257.97 34.09 257.97 43.93ZM229.34 40.86L248.79 40.86Q248.75 35.73 246.37 32.88Q243.99 30.03 239.80 30.03Q235.70 30.03 232.85 33.02Q230 36.02 229.34 40.86Z"/>
+    </g>
+
+    <g id="logo-open">
+      <path d="M74 18H42C31 18 22 26 22 39V57C22 70 31 78 42 78H74" stroke="#28231F" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>
+      <rect x="42" y="38" width="20" height="20" rx="4.5" fill="#DE643A"/>
+      <g transform="translate(104 12)" fill="#28231F"><use href="#wordmark"/></g>
+      <rect x="244.23" y="16" width="12" height="12" rx="2.6" fill="#DE643A"/>
+    </g>
+    <g id="logo-portal">
+      <path d="M21 80V43C21 27.61 32.61 16 48 16C63.39 16 75 27.61 75 43V80" stroke="#21473C" stroke-width="14" stroke-linecap="round" stroke-linejoin="round"/>
+      <rect x="38" y="44" width="20" height="20" rx="4.5" fill="#E66B43"/>
+      <g transform="translate(104 12)" fill="#21473C"><use href="#wordmark"/></g>
+      <rect x="244.23" y="16" width="12" height="12" rx="2.6" fill="#E66B43"/>
+    </g>
+    <g id="logo-focus">
+      <g stroke="#242320" stroke-width="11" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M20 36V31C20 24.92 24.92 20 31 20H36"/>
+        <path d="M60 20H65C71.08 20 76 24.92 76 31V36"/>
+        <path d="M76 60V65C76 71.08 71.08 76 65 76H60"/>
+        <path d="M36 76H31C24.92 76 20 71.08 20 65V60"/>
+      </g>
+      <rect x="36" y="36" width="24" height="24" rx="6" fill="#F05D39"/>
+      <g transform="translate(104 12)" fill="#242320"><use href="#wordmark"/></g>
+      <rect x="244.23" y="16" width="12" height="12" rx="2.6" fill="#F05D39"/>
+    </g>
+    <g id="logo-corner">
+      <path d="M55 78H37C25.4 78 17 69.6 17 58V38C17 26.4 25.4 18 37 18H59C70.6 18 79 26.4 79 38V53" stroke="#28231F" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>
+      <rect x="41" y="42" width="22" height="22" rx="5" fill="#DE643A"/>
+      <g transform="translate(104 12)" fill="#28231F"><use href="#wordmark"/></g>
+      <rect x="244.23" y="16" width="12" height="12" rx="2.6" fill="#DE643A"/>
+    </g>
+
+    <g id="icon-open">
+      <rect x="24" y="24" width="464" height="464" rx="112" fill="#28231F"/>
+      <rect x="25" y="25" width="462" height="462" rx="111" stroke="#4A3D31" stroke-opacity="0.55" stroke-width="2"/>
+      <g transform="translate(256 256) scale(3.55) translate(-48 -48)">
+        <path d="M74 18H42C31 18 22 26 22 39V57C22 70 31 78 42 78H74" stroke="#F7F0E3" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>
+        <rect x="42" y="38" width="20" height="20" rx="4.5" fill="#DE643A"/>
+      </g>
+    </g>
+    <g id="icon-portal">
+      <rect x="24" y="24" width="464" height="464" rx="112" fill="#21473C"/>
+      <rect x="25" y="25" width="462" height="462" rx="111" stroke="#4A7567" stroke-opacity="0.65" stroke-width="2"/>
+      <g transform="translate(256 256) scale(3.55) translate(-48 -48)">
+        <path d="M21 80V43C21 27.61 32.61 16 48 16C63.39 16 75 27.61 75 43V80" stroke="#F8F1E5" stroke-width="14" stroke-linecap="round" stroke-linejoin="round"/>
+        <rect x="38" y="44" width="20" height="20" rx="4.5" fill="#E66B43"/>
+      </g>
+    </g>
+    <g id="icon-focus">
+      <rect x="24" y="24" width="464" height="464" rx="112" fill="#242320"/>
+      <rect x="25" y="25" width="462" height="462" rx="111" stroke="#49453F" stroke-opacity="0.7" stroke-width="2"/>
+      <g transform="translate(256 256) scale(3.55) translate(-48 -48)">
+        <g stroke="#F5F0E6" stroke-width="11" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M20 36V31C20 24.92 24.92 20 31 20H36"/>
+          <path d="M60 20H65C71.08 20 76 24.92 76 31V36"/>
+          <path d="M76 60V65C76 71.08 71.08 76 65 76H60"/>
+          <path d="M36 76H31C24.92 76 20 71.08 20 65V60"/>
+        </g>
+        <rect x="36" y="36" width="24" height="24" rx="6" fill="#F05D39"/>
+      </g>
+    </g>
+    <g id="icon-corner">
+      <rect x="24" y="24" width="464" height="464" rx="112" fill="#E8D7B8"/>
+      <rect x="25" y="25" width="462" height="462" rx="111" stroke="#C4AE87" stroke-opacity="0.85" stroke-width="2"/>
+      <g transform="translate(256 256) scale(3.55) translate(-48 -48)">
+        <path d="M55 78H37C25.4 78 17 69.6 17 58V38C17 26.4 25.4 18 37 18H59C70.6 18 79 26.4 79 38V53" stroke="#28231F" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>
+        <rect x="41" y="42" width="22" height="22" rx="5" fill="#DE643A"/>
+      </g>
+    </g>
+
+    <g id="mark-open-rev">
+      <path d="M74 18H42C31 18 22 26 22 39V57C22 70 31 78 42 78H74" stroke="#F7F0E3" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>
+      <rect x="42" y="38" width="20" height="20" rx="4.5" fill="#E9764C"/>
+    </g>
+    <g id="mark-portal-rev">
+      <path d="M21 80V43C21 27.61 32.61 16 48 16C63.39 16 75 27.61 75 43V80" stroke="#F8F1E5" stroke-width="14" stroke-linecap="round" stroke-linejoin="round"/>
+      <rect x="38" y="44" width="20" height="20" rx="4.5" fill="#F07A52"/>
+    </g>
+    <g id="mark-focus-rev">
+      <g stroke="#F5F0E6" stroke-width="11" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M20 36V31C20 24.92 24.92 20 31 20H36"/>
+        <path d="M60 20H65C71.08 20 76 24.92 76 31V36"/>
+        <path d="M76 60V65C76 71.08 71.08 76 65 76H60"/>
+        <path d="M36 76H31C24.92 76 20 71.08 20 65V60"/>
+      </g>
+      <rect x="36" y="36" width="24" height="24" rx="6" fill="#F46742"/>
+    </g>
+    <g id="mark-corner-rev">
+      <path d="M55 78H37C25.4 78 17 69.6 17 58V38C17 26.4 25.4 18 37 18H59C70.6 18 79 26.4 79 38V53" stroke="#F7F0E3" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>
+      <rect x="41" y="42" width="22" height="22" rx="5" fill="#E9764C"/>
+    </g>
+  </defs>
+
+  <rect width="1600" height="1760" fill="#EFE5D4"/>
+
+  <g class="sans">
+    <rect x="64" y="58" width="38" height="5" rx="2.5" fill="#DE643A"/>
+    <text x="118" y="68" class="eyebrow" font-size="14" fill="#6F6559">CUBICLE / LOGO DIRECTIONS</text>
+    <text x="64" y="139" class="title" font-size="50">四种把“办公室”画进 Logo 的方式</text>
+    <text x="64" y="184" class="body" font-size="18">同一套字标，不同的核心图形。看大图、看小尺寸、看桌面图标，选一个继续深化。</text>
+    <rect x="1282" y="54" width="254" height="44" rx="22" stroke="#C9B9A2" stroke-width="1.5"/>
+    <text x="1409" y="82" text-anchor="middle" font-size="15" font-weight="700" fill="#4D453C">4 个方向 · 等待选择</text>
+
+    <!-- 01 Open Bay -->
+    <g transform="translate(64 220)">
+      <rect x="0" y="0" width="720" height="690" rx="28" fill="#FFFDF8" stroke="#DCCFBB" stroke-width="1.5"/>
+      <text x="44" y="50" class="num" fill="#DE643A">01 / OPEN BAY</text>
+      <text x="44" y="96" class="title" font-size="30">开放工位</text>
+      <text x="244" y="94" class="body" font-size="15">最直接：C 是隔间，方块是亮着的屏幕</text>
+      <rect x="584" y="28" width="92" height="36" rx="18" fill="#DE643A"/>
+      <text x="630" y="52" text-anchor="middle" font-size="14" font-weight="700" fill="#FFFDF8">推荐首选</text>
+
+      <rect x="36" y="124" width="648" height="220" rx="22" fill="#F5EEE1" stroke="#E3D8C7"/>
+      <use href="#logo-open" transform="translate(70 205) scale(1.30)"/>
+      <use href="#icon-open" transform="translate(592 190) scale(0.172)"/>
+      <text x="636" y="316" text-anchor="middle" font-size="12" fill="#81766A">APP ICON</text>
+
+      <text x="44" y="386" class="eyebrow" font-size="12" fill="#9A8C7C">设计叙事</text>
+      <text x="44" y="420" class="title" font-size="21">隔间 + 正在工作的屏幕</text>
+      <text x="44" y="450" class="body" font-size="15">开口的 C 是工位，橙色方块是屏幕与数字员工；字标 i 点同源。</text>
+      <text x="44" y="492" font-size="14" fill="#564D43"><tspan font-weight="700">适合：</tspan>产品主标识、桌面图标、深浅底都稳</text>
+      <text x="44" y="520" font-size="14" fill="#756A5F"><tspan font-weight="700">取舍：</tspan>C 母题常见，但方块与字标让它更像 Cubicle。</text>
+
+      <line x1="36" y1="548" x2="684" y2="548" stroke="#E6DCCD"/>
+      <text x="44" y="582" class="eyebrow" font-size="11" fill="#9A8C7C">主色</text>
+      <rect x="44" y="596" width="72" height="36" rx="9" fill="#28231F"/>
+      <rect x="130" y="596" width="72" height="36" rx="9" fill="#F7F0E3" stroke="#D8CBB8"/>
+      <rect x="216" y="596" width="72" height="36" rx="9" fill="#DE643A"/>
+      <text x="44" y="654" font-size="12" fill="#6F6559">#28231F</text>
+      <text x="130" y="654" font-size="12" fill="#6F6559">#F7F0E3</text>
+      <text x="216" y="654" font-size="12" fill="#6F6559">#DE643A</text>
+      <rect x="350" y="570" width="326" height="88" rx="17" fill="#28231F"/>
+      <use href="#mark-open-rev" transform="translate(388 590) scale(0.5)"/>
+      <use href="#mark-open-rev" transform="translate(474 598) scale(0.3333)"/>
+      <use href="#mark-open-rev" transform="translate(550 606) scale(0.25)"/>
+      <use href="#mark-open-rev" transform="translate(620 610) scale(0.1667)"/>
+      <text x="412" y="650" text-anchor="middle" font-size="11" fill="#BFB3A6">48</text>
+      <text x="490" y="650" text-anchor="middle" font-size="11" fill="#BFB3A6">32</text>
+      <text x="562" y="650" text-anchor="middle" font-size="11" fill="#BFB3A6">24</text>
+      <text x="628" y="650" text-anchor="middle" font-size="11" fill="#BFB3A6">16 px</text>
+    </g>
+
+    <!-- 02 Portal -->
+    <g transform="translate(816 220)">
+      <rect x="0" y="0" width="720" height="690" rx="28" fill="#FFFDF8" stroke="#DCCFBB" stroke-width="1.5"/>
+      <text x="44" y="50" class="num" fill="#21473C">02 / PORTAL</text>
+      <text x="44" y="96" class="title" font-size="30">门廊</text>
+      <text x="184" y="94" class="body" font-size="15">更温暖：一个走进办公室的数字员工</text>
+
+      <rect x="36" y="124" width="648" height="220" rx="22" fill="#F5EEE1" stroke="#E3D8C7"/>
+      <use href="#logo-portal" transform="translate(70 205) scale(1.30)"/>
+      <use href="#icon-portal" transform="translate(592 190) scale(0.172)"/>
+      <text x="636" y="316" text-anchor="middle" font-size="12" fill="#81766A">APP ICON</text>
+
+      <text x="44" y="386" class="eyebrow" font-size="12" fill="#9A8C7C">设计叙事</text>
+      <text x="44" y="420" class="title" font-size="21">门廊 + 走进办公室的人</text>
+      <text x="44" y="450" class="body" font-size="15">圆拱像办公室入口，方块站在门内；深林绿更像安静的工作室。</text>
+      <text x="44" y="492" font-size="14" fill="#564D43"><tspan font-weight="700">适合：</tspan>强调招聘、团队与人文温度的品牌表达</text>
+      <text x="44" y="520" font-size="14" fill="#756A5F"><tspan font-weight="700">取舍：</tspan>工位含义比 01 间接，更偏“入口 / 成员”。</text>
+
+      <line x1="36" y1="548" x2="684" y2="548" stroke="#E6DCCD"/>
+      <text x="44" y="582" class="eyebrow" font-size="11" fill="#9A8C7C">主色</text>
+      <rect x="44" y="596" width="72" height="36" rx="9" fill="#21473C"/>
+      <rect x="130" y="596" width="72" height="36" rx="9" fill="#F8F1E5" stroke="#D8CBB8"/>
+      <rect x="216" y="596" width="72" height="36" rx="9" fill="#E66B43"/>
+      <text x="44" y="654" font-size="12" fill="#6F6559">#21473C</text>
+      <text x="130" y="654" font-size="12" fill="#6F6559">#F8F1E5</text>
+      <text x="216" y="654" font-size="12" fill="#6F6559">#E66B43</text>
+      <rect x="350" y="570" width="326" height="88" rx="17" fill="#21473C"/>
+      <use href="#mark-portal-rev" transform="translate(388 590) scale(0.5)"/>
+      <use href="#mark-portal-rev" transform="translate(474 598) scale(0.3333)"/>
+      <use href="#mark-portal-rev" transform="translate(550 606) scale(0.25)"/>
+      <use href="#mark-portal-rev" transform="translate(620 610) scale(0.1667)"/>
+      <text x="412" y="650" text-anchor="middle" font-size="11" fill="#B8C9C2">48</text>
+      <text x="490" y="650" text-anchor="middle" font-size="11" fill="#B8C9C2">32</text>
+      <text x="562" y="650" text-anchor="middle" font-size="11" fill="#B8C9C2">24</text>
+      <text x="628" y="650" text-anchor="middle" font-size="11" fill="#B8C9C2">16 px</text>
+    </g>
+
+    <!-- 03 Focus -->
+    <g transform="translate(64 948)">
+      <rect x="0" y="0" width="720" height="690" rx="28" fill="#FFFDF8" stroke="#DCCFBB" stroke-width="1.5"/>
+      <text x="44" y="50" class="num" fill="#F05D39">03 / FOCUS</text>
+      <text x="44" y="96" class="title" font-size="30">聚焦</text>
+      <text x="184" y="94" class="body" font-size="15">更工具化：看得见的工作，看得见的验收</text>
+
+      <rect x="36" y="124" width="648" height="220" rx="22" fill="#F5EEE1" stroke="#E3D8C7"/>
+      <use href="#logo-focus" transform="translate(70 205) scale(1.30)"/>
+      <use href="#icon-focus" transform="translate(592 190) scale(0.172)"/>
+      <text x="636" y="316" text-anchor="middle" font-size="12" fill="#81766A">APP ICON</text>
+
+      <text x="44" y="386" class="eyebrow" font-size="12" fill="#9A8C7C">设计叙事</text>
+      <text x="44" y="420" class="title" font-size="21">取景框 + 被看见的工作</text>
+      <text x="44" y="450" class="body" font-size="15">四个圆角角标对应“看得见的办公室”，朱红核心表示正在工作的 AI。</text>
+      <text x="44" y="492" font-size="14" fill="#564D43"><tspan font-weight="700">适合：</tspan>强调验收、可见性与工具感的产品表达</text>
+      <text x="44" y="520" font-size="14" fill="#756A5F"><tspan font-weight="700">取舍：</tspan>最像 AI / 工具产品，但办公室与工位联想最弱。</text>
+
+      <line x1="36" y1="548" x2="684" y2="548" stroke="#E6DCCD"/>
+      <text x="44" y="582" class="eyebrow" font-size="11" fill="#9A8C7C">主色</text>
+      <rect x="44" y="596" width="72" height="36" rx="9" fill="#242320"/>
+      <rect x="130" y="596" width="72" height="36" rx="9" fill="#F5F0E6" stroke="#D8CBB8"/>
+      <rect x="216" y="596" width="72" height="36" rx="9" fill="#F05D39"/>
+      <text x="44" y="654" font-size="12" fill="#6F6559">#242320</text>
+      <text x="130" y="654" font-size="12" fill="#6F6559">#F5F0E6</text>
+      <text x="216" y="654" font-size="12" fill="#6F6559">#F05D39</text>
+      <rect x="350" y="570" width="326" height="88" rx="17" fill="#242320"/>
+      <use href="#mark-focus-rev" transform="translate(388 590) scale(0.5)"/>
+      <use href="#mark-focus-rev" transform="translate(474 598) scale(0.3333)"/>
+      <use href="#mark-focus-rev" transform="translate(550 606) scale(0.25)"/>
+      <use href="#mark-focus-rev" transform="translate(620 610) scale(0.1667)"/>
+      <text x="412" y="650" text-anchor="middle" font-size="11" fill="#B8B3AB">48</text>
+      <text x="490" y="650" text-anchor="middle" font-size="11" fill="#B8B3AB">32</text>
+      <text x="562" y="650" text-anchor="middle" font-size="11" fill="#B8B3AB">24</text>
+      <text x="628" y="650" text-anchor="middle" font-size="11" fill="#B8B3AB">16 px</text>
+    </g>
+
+    <!-- 04 Corner -->
+    <g transform="translate(816 948)">
+      <rect x="0" y="0" width="720" height="690" rx="28" fill="#FFFDF8" stroke="#DCCFBB" stroke-width="1.5"/>
+      <text x="44" y="50" class="num" fill="#8B5D3D">04 / CORNER</text>
+      <text x="44" y="96" class="title" font-size="30">转角</text>
+      <text x="184" y="94" class="body" font-size="15">更建筑化：俯视一间办公室的转角</text>
+
+      <rect x="36" y="124" width="648" height="220" rx="22" fill="#F5EEE1" stroke="#E3D8C7"/>
+      <use href="#logo-corner" transform="translate(70 205) scale(1.30)"/>
+      <use href="#icon-corner" transform="translate(592 190) scale(0.172)"/>
+      <text x="636" y="316" text-anchor="middle" font-size="12" fill="#81766A">APP ICON</text>
+
+      <text x="44" y="386" class="eyebrow" font-size="12" fill="#9A8C7C">设计叙事</text>
+      <text x="44" y="420" class="title" font-size="21">俯视转角 + 一张工位</text>
+      <text x="44" y="450" class="body" font-size="15">圆润的办公室转角留出入口，橙色方块收在角落；更平面、更克制。</text>
+      <text x="44" y="492" font-size="14" fill="#564D43"><tspan font-weight="700">适合：</tspan>更克制、建筑化、偏设计品牌的主标识</text>
+      <text x="44" y="520" font-size="14" fill="#756A5F"><tspan font-weight="700">取舍：</tspan>辨识最独特，但第一眼不一定读成 Cubicle 的 C。</text>
+
+      <line x1="36" y1="548" x2="684" y2="548" stroke="#E6DCCD"/>
+      <text x="44" y="582" class="eyebrow" font-size="11" fill="#9A8C7C">主色</text>
+      <rect x="44" y="596" width="72" height="36" rx="9" fill="#28231F"/>
+      <rect x="130" y="596" width="72" height="36" rx="9" fill="#E8D7B8" stroke="#D1BD98"/>
+      <rect x="216" y="596" width="72" height="36" rx="9" fill="#DE643A"/>
+      <text x="44" y="654" font-size="12" fill="#6F6559">#28231F</text>
+      <text x="130" y="654" font-size="12" fill="#6F6559">#E8D7B8</text>
+      <text x="216" y="654" font-size="12" fill="#6F6559">#DE643A</text>
+      <rect x="350" y="570" width="326" height="88" rx="17" fill="#28231F"/>
+      <use href="#mark-corner-rev" transform="translate(388 590) scale(0.5)"/>
+      <use href="#mark-corner-rev" transform="translate(474 598) scale(0.3333)"/>
+      <use href="#mark-corner-rev" transform="translate(550 606) scale(0.25)"/>
+      <use href="#mark-corner-rev" transform="translate(620 610) scale(0.1667)"/>
+      <text x="412" y="650" text-anchor="middle" font-size="11" fill="#BFB3A6">48</text>
+      <text x="490" y="650" text-anchor="middle" font-size="11" fill="#BFB3A6">32</text>
+      <text x="562" y="650" text-anchor="middle" font-size="11" fill="#BFB3A6">24</text>
+      <text x="628" y="650" text-anchor="middle" font-size="11" fill="#BFB3A6">16 px</text>
+    </g>
+
+    <line x1="64" y1="1682" x2="1536" y2="1682" stroke="#CDBDA5"/>
+    <text x="64" y="1722" font-size="16" font-weight="700" fill="#3B342D">我的建议：先看 01 开放工位。02 更温暖，03 更工具化，04 更建筑化。</text>
+    <text x="1536" y="1722" text-anchor="end" font-size="13" fill="#8A7D6F">提案稿 · 尚未替换生产素材 · 2026.12.17</text>
+  </g>
+</svg>
