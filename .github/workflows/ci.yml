@@ -1,12 +1,11 @@
-# CI：main 与 PR 的守门（typecheck + 单元测试 + 渲染层构建）。
-# GUI e2e（e2e:NN）不在 CI 跑：需要真实 Electron 会话与本机引擎，验收在本地做
-# （见 docs/release.md）。
+# CI：main 推送与手动守门（typecheck + 单元测试 + 渲染层构建）。
+# PR 的同一套 check 由 release.yml 的 verify 预检执行，避免每次 PR 重复跑两遍。
 name: CI
 
 on:
   push:
     branches: [main]
-  pull_request:
+  workflow_dispatch:
 
 jobs:
   check:

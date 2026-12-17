@@ -1,0 +1,78 @@
+# Compatibility：不阻塞补丁发布的周度/手动兼容性检查。
+# 覆盖线上学院目录（GitHub Raw）打包态 E2E，以及 Windows 导出的角色包在 macOS 导入。
+name: Compatibility
+
+on:
+  schedule:
+    - cron: '17 3 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  role-package-export:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Export the Academy role package on Windows
+        run: node scripts/e2e-role-resources.mjs --export tmp/windows-role-package/shared.cubicle-role
+      - uses: actions/upload-artifact@v4
+        with:
+          name: academy-role-package-windows
+          path: tmp/windows-role-package/shared.cubicle-role
+          retention-days: 7
+          if-no-files-found: error
+
+  role-package-import:
+    needs: role-package-export
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build:renderer
+      - uses: actions/download-artifact@v4
+        with:
+          name: academy-role-package-windows
+          path: tmp/windows-role-package
+      - name: Import the Windows Academy role package on macOS Intel
+        run: node scripts/e2e-role-resources.mjs --receive tmp/windows-role-package/shared.cubicle-role
+
+  live-catalog-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build:renderer
+      - run: npx electron-builder --win --dir --x64 --publish never
+      - run: node scripts/vendor-git.mjs --verify dist/package/win-unpacked/resources
+      - run: npm run e2e:embedded -- --packaged --live-catalog
+
+  live-catalog-macos:
+    runs-on: macos-15-intel
+    env:
+      CSC_IDENTITY_AUTO_DISCOVERY: "false"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build:renderer
+      - run: npx electron-builder --mac --x64 --dir --publish never
+      - run: node scripts/vendor-git.mjs --verify dist/package/mac/Cubicle.app/Contents/Resources
+      - run: npm run e2e:embedded -- --packaged --live-catalog
