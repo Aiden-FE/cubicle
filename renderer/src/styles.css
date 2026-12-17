@@ -18,10 +18,28 @@
   --wood: #e8dcc6;
   --wood-deep: #d9caae;
   --shadow: 0 10px 30px rgba(43, 38, 32, 0.12);
+  --brand-ink: #28231f;
+  --brand-paper: #f7f0e3;
+  --brand-ember: #de643a;
 }
 
 * {
   box-sizing: border-box;
+}
+
+.brand-logo {
+  display: block;
+  flex: none;
+  height: auto;
+  color: var(--brand-ink);
+}
+
+.brand-logo--reversed {
+  color: var(--brand-paper);
+}
+
+.brand-logo__accent {
+  fill: var(--brand-ember);
 }
 
 html,
@@ -1463,6 +1481,17 @@ body {
   width: 104px;
 }
 
+.rail-brand {
+  flex: 0 0 auto;
+  width: 100px;
+  padding-top: 2px;
+}
+
+.rail-brand-logo {
+  width: 100px;
+  height: auto;
+}
+
 .left-rail .rail-switcher {
   margin-bottom: 10px;
 }
@@ -1544,9 +1573,13 @@ body {
   flex-direction: column;
   gap: 12px;
 }
-.about-product {
-  font-size: 22px;
-  font-weight: 700;
+.about-brand {
+  padding: 4px 0 2px;
+}
+.about-brand-logo {
+  width: 226px;
+  max-width: 100%;
+  height: auto;
 }
 .about-version-line {
   font-size: 14px;
@@ -2790,8 +2823,22 @@ button.handle-row:hover {
   gap: 20px;
 }
 
+.onboarding-brand-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 9px;
+}
+
+.onboarding-brand-logo {
+  width: 136px;
+  height: auto;
+}
+
 .onboarding-kicker {
-  margin: 0 0 5px;
+  margin: 0;
+  padding-left: 12px;
+  border-left: 1px solid var(--line);
   color: var(--ink-soft);
   font-size: 12px;
   letter-spacing: 0.08em;

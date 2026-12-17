@@ -192,7 +192,16 @@ function resolveDataDir() {
   return app.getPath("userData");
 }
 
+function resolveWindowIcon() {
+  const name = process.platform === "win32" ? "favicon.ico" : "icon.png";
+  const development = path.join(rootDir, "renderer", "public", name);
+  if (existsSync(development)) return development;
+  const packaged = path.join(rootDir, "dist", "renderer", name);
+  return existsSync(packaged) ? packaged : null;
+}
+
 function createMainWindow() {
+  const windowIcon = resolveWindowIcon();
   mainWindow = new BrowserWindow({
     width: 1280,
     height: 800,
@@ -200,6 +209,7 @@ function createMainWindow() {
     minHeight: 600,
     title: "Cubicle",
     backgroundColor: "#f6f1e7",
+    ...(windowIcon ? { icon: windowIcon } : {}),
     webPreferences: {
       preload: path.join(rootDir, "src", "preload", "index.cjs"),
       contextIsolation: true,

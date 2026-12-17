@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" fill="none" role="img" aria-labelledby="title desc">
+  <title id="title">Cubicle Focus mark</title>
+  <desc id="desc">Four rounded viewfinder corners frame a vermilion active core.</desc>
+  <g stroke="#242320" stroke-width="11" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M20 36V31C20 24.92 24.92 20 31 20H36"/>
+    <path d="M60 20H65C71.08 20 76 24.92 76 31V36"/>
+    <path d="M76 60V65C76 71.08 71.08 76 65 76H60"/>
+    <path d="M36 76H31C24.92 76 20 71.08 20 65V60"/>
+  </g>
+  <rect x="36" y="36" width="24" height="24" rx="6" fill="#F05D39"/>
+</svg>

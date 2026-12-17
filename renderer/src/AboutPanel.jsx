@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { AppUpdates } from "./AppUpdates.jsx";
+import { CubicleLogo } from "./BrandLogo.jsx";
 import { useDialog } from "./useDialog.js";
 
 /**
@@ -50,7 +51,9 @@ export function AboutPanel({ onClose = () => {}, embedded = false }) {
         {error ? <div className="about-error" data-testid="about-error">读不到版本信息：{error}</div> : null}
         {info ? (
           <>
-            <div className="about-product" data-testid="about-product">{info.productName}</div>
+            <div className="about-brand" data-testid="about-product" aria-label={info.productName}>
+              <CubicleLogo className="about-brand-logo" />
+            </div>
             <div className="about-version-line">
               版本 <span data-testid="about-version">{info.version}</span>
               {info.mismatch ? (

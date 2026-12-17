@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none" role="img" aria-labelledby="title desc">
+  <title id="title">Cubicle Corner app icon</title>
+  <desc id="desc">A warm sand tile holding the deep-ink office corner and its signal-orange desk tile.</desc>
+  <rect x="24" y="24" width="464" height="464" rx="112" fill="#E8D7B8"/>
+  <rect x="25" y="25" width="462" height="462" rx="111" stroke="#C4AE87" stroke-opacity="0.85" stroke-width="2"/>
+  <g transform="translate(256 256) scale(3.55) translate(-48 -48)">
+    <path d="M55 78H37C25.4 78 17 69.6 17 58V38C17 26.4 25.4 18 37 18H59C70.6 18 79 26.4 79 38V53" stroke="#28231F" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect x="41" y="42" width="22" height="22" rx="5" fill="#DE643A"/>
+  </g>
+</svg>

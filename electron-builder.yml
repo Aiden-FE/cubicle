@@ -5,7 +5,7 @@ copyright: Cubicle
 
 directories:
   output: dist/package
-  buildResources: build
+  buildResources: branding/assets
 
 files:
   - src/**/*
@@ -34,6 +34,7 @@ beforePack: ./scripts/vendor-git.mjs
 afterPack: ./scripts/update-resources.mjs
 
 win:
+  icon: icon.ico
   target:
     - nsis
   executableName: cubicle
@@ -52,6 +53,7 @@ nsis:
 
 # Release CI builds for Intel Mac with CSC_IDENTITY_AUTO_DISCOVERY=false.
 mac:
+  icon: icon.icns
   target:
     - dir
   executableName: cubicle

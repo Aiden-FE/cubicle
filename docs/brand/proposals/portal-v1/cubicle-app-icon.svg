@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none" role="img" aria-labelledby="title desc">
+  <title id="title">Cubicle Portal app icon</title>
+  <desc id="desc">A deep forest-green tile holding a warm-paper office doorway and persimmon square.</desc>
+  <rect x="24" y="24" width="464" height="464" rx="112" fill="#21473C"/>
+  <rect x="25" y="25" width="462" height="462" rx="111" stroke="#4A7567" stroke-opacity="0.65" stroke-width="2"/>
+  <g transform="translate(256 256) scale(3.55) translate(-48 -48)">
+    <path d="M21 80V43C21 27.61 32.61 16 48 16C63.39 16 75 27.61 75 43V80" stroke="#F8F1E5" stroke-width="14" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect x="38" y="44" width="20" height="20" rx="4.5" fill="#E66B43"/>
+  </g>
+</svg>

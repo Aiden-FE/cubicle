@@ -100,6 +100,23 @@ async function phaseBoot(ctx, add) {
   const panelUp = await waitFor(async () => (await evalIn(contents, `document.querySelector('[data-testid="about-panel"]') !== null`)), { timeoutMs: 4000 });
   add("关于页在设置里打开（画布不动）", panelUp);
   if (panelUp) {
+    const aboutBrand = /** @type {{ visible: boolean, width: number, height: number, accents: number }} */ (
+      await evalIn(contents, `(() => {
+        const logo = document.querySelector('[data-testid="about-panel"] .about-brand-logo');
+        const rect = logo?.getBoundingClientRect();
+        return {
+          visible: Boolean(logo),
+          width: Math.round(rect?.width ?? 0),
+          height: Math.round(rect?.height ?? 0),
+          accents: logo?.querySelectorAll('.brand-logo__accent').length ?? 0,
+        };
+      })()`)
+    );
+    add(
+      "关于页显示 Cubicle 新标识",
+      aboutBrand.visible && aboutBrand.width >= 200 && aboutBrand.height >= 45 && aboutBrand.accents === 2,
+      JSON.stringify(aboutBrand),
+    );
     const shown = String(await evalIn(contents, `document.querySelector('[data-testid="about-version"]')?.textContent ?? ""`));
     add("关于页显示的版本号 = 安装包版本", shown === appVersion && shown === expected, `DOM=${shown} expected=${expected}`);
   }

@@ -1,4 +1,5 @@
 import React from "react";
+import { CubicleLogo } from "./BrandLogo.jsx";
 import { Switcher } from "./Switcher.jsx";
 
 /**
@@ -26,6 +27,9 @@ import { Switcher } from "./Switcher.jsx";
 export function LeftRail({ snapshot, onSettings, onChanged, benchOpen, onToggleBench, rosterOpen, onToggleRoster, dutyOpen, onToggleDuty, academyOpen, onToggleAcademy }) {
   return (
     <nav className="left-rail" data-testid="left-rail" aria-label="主界面左轨">
+      <div className="rail-brand" data-testid="rail-brand">
+        <CubicleLogo className="rail-brand-logo" />
+      </div>
       <div className="rail-switcher">
         <Switcher onSettings={onSettings} snapshot={snapshot} onChanged={onChanged} />
       </div>
